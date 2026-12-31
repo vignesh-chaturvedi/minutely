@@ -20,3 +20,5 @@ test-results/
 
 # Transcripts and guests of the local emulators
 .emulator-data/
+# Left behind when stopping them is interrupted
+firebase-export-*/

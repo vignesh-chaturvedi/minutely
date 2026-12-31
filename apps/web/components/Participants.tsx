@@ -41,8 +41,10 @@ export function NameField({ session }: { session: Session }) {
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    // Enter also confirms a Japanese conversion, and that is not the end of the name.
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur()
+    // Enter also confirms a Japanese conversion, and that is not the end of the name. Safari
+    // says the conversion is already over by then, but still gives the key the code of an IME.
+    const isForIme = event.nativeEvent.isComposing || event.keyCode === 229
+    if (event.key === 'Enter' && !isForIme) event.currentTarget.blur()
   }
 
   return (

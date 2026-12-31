@@ -8,7 +8,7 @@ same time, the audio stays in sync with the text, and an AI drafts the summary a
 
 **Status:** early development. Several people can edit one transcript live, through a sync server written
 for this project. Edits are saved in Firestore, work without a connection, and merge when it returns.
-Japanese input handling, audio and the AI summary come next.
+Typing Japanese is safe while others edit the same paragraph. Audio and the AI summary come next.
 
 ## Run it
 
@@ -56,6 +56,29 @@ delays, and notices a dead connection even when the browser still reports it as 
 The browser keeps its own copy in IndexedDB. Edits made without a connection go there, survive closing the
 tab, and reach the server on the next visit.
 
+## How Japanese input stays intact
+
+To write 会議, you type `kaigi`, see かいぎ underlined, and pick the kanji. Until you do, the text belongs to
+the input method (IME). If an edit by someone else redraws that text, the browser forgets the conversion, and
+the unfinished letters stay behind, for example `kかかいかいgかいぎ会議`. This is an
+[open problem in TipTap](https://github.com/ueberdosis/tiptap/issues/8817).
+
+1. While a conversion is open, the [composition gate](apps/web/lib/composition-gate.ts) makes everything that
+   others do wait in the sync client. About 30 ms after the conversion ends, it all arrives.
+2. Your unfinished letters wait too. Otherwise someone who splits the paragraph would copy half a word into
+   the new one. Others see each word when you have picked it.
+3. If someone splits or joins the paragraph in the meantime, Yjs would leave your word behind or delete it, so
+   the gate puts it back where you wrote it.
+
+Two more problems of the Yjs binding showed up on the way, and they affect every language. When someone splits
+the paragraph you are writing in, your caret jumps to the wrong half, so the editor
+[follows your place in the text](apps/web/lib/keep-place.ts) itself. When two people start the same empty
+paragraph, letters can end up in it twice, so
+[every new paragraph gets its shared text at once](packages/transcript/src/document.ts).
+
+The automated tests type through real conversion stages, but only Chromium offers that, and without a
+candidate window. The macOS input method in Chrome and Safari is [checked by hand](docs/ime-check.md).
+
 ## Who can do what
 
 Everyone has a Firebase account, and starts as an anonymous guest. The owner of a transcript chooses what
@@ -66,6 +89,7 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 
 - The page itself needs a connection to open. Once open, it keeps working without one.
 - The offline copy stays in the browser after signing out.
+- Japanese input in Safari has no automated test, and the check by hand has not been done yet.
 - Someone who loses the right to edit while offline loses the edits that were not saved yet. The page says so.
 
 ## Measured
@@ -76,6 +100,8 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 | Three clients editing at random, with delays, repeated messages and disconnects | 1,000 of 1,000 runs end identical | `pnpm static:unit` |
 | Two browsers typing in one paragraph at once | Same text within 1 second | `pnpm with-emulators "pnpm test:e2e"` |
 | Two browsers offline, 50 edits each in the same paragraph, then reconnecting | 20 of 20 runs end identical, with every edit present | `pnpm with-emulators "pnpm test:e2e"` |
+| Japanese typed while someone else edits the paragraph: 12 situations, 20 runs each | 240 of 240 runs correct. Without the composition gate, 92 of 240 | `pnpm bench:ime` |
+| Time from the end of a conversion until waiting edits show up | p50 38.3 ms, p95 45.1 ms | `pnpm bench:ime` |
 | Server killed at a random moment, 100 times | 0 edits lost that were shown as saved | `pnpm with-emulators "pnpm test:emulators"` |
 | Crash before and after each step of writing a snapshot | Document readable every time | `pnpm with-emulators "pnpm test:emulators"` |
 | 100 edits sent by someone who may only view | 0 accepted | `pnpm static:unit` |
@@ -83,8 +109,9 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 | Opening a document of 2.4 MB, stored in 3 pieces | p50 49 ms, p95 86 ms | `pnpm bench:storage` |
 | 20 people, one edit a second each: time for an edit to reach another person | p50 2.39 ms, p95 4.98 ms | `pnpm bench:load` |
 
-The last three rows come from [bench/results](bench/results): one Apple M2, with the server, the clients and
-the Firestore emulator on the same computer. They do not include any network, and a real Firestore is slower.
+The rows with a `pnpm bench` command come from [bench/results](bench/results): one Apple M2, with the server, the
+clients and the Firestore emulator on the same computer. They do not include any network, and a real Firestore
+is slower.
 
 ## Check it
 

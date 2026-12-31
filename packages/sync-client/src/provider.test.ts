@@ -1,5 +1,6 @@
 import { CloseCode, decodeMessage, encodeMessage, type Message } from '@minutely/protocol'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { SyncProvider } from './provider.ts'
 
@@ -139,6 +140,91 @@ describe('saved', () => {
     socket.receive({ type: 'sync-step-1', stateVector: emptyState })
     socket.receive({ type: 'saved', count: 2 })
     expect(isSaved()).toBe(true)
+  })
+})
+
+describe('while held', () => {
+  const other = new Y.Doc()
+  other.getText('t').insert(0, 'theirs')
+  const theirs = Y.encodeStateAsUpdate(other)
+  const text = () => provider.doc.getText('t')
+
+  /** Presence of someone else, as the server would pass it on. */
+  function presence(name: string): Message {
+    const awareness = new Awareness(new Y.Doc())
+    awareness.setLocalState({ name })
+    const update = encodeAwarenessUpdate(awareness, [awareness.clientID])
+    awareness.destroy()
+    return { type: 'awareness', update }
+  }
+  const names = () => [...provider.awareness.getStates().values()].map(({ name }) => name as string).filter(Boolean)
+
+  test('edits wait in both directions, and then all arrive', () => {
+    const socket = sockets()[0]!
+    socket.sent = []
+    provider.hold()
+    socket.receive({ type: 'update', update: theirs })
+    text().insert(0, 'ka')
+    text().delete(0, 2)
+    text().insert(0, 'mine')
+    expect(text().toString()).toBe('mine')
+    expect(socket.sent).toEqual([])
+    expect(provider.getState().saved).toBe(false)
+
+    provider.release()
+    expect(text().toString()).toMatch(/^(minetheirs|theirsmine)$/)
+    expect(socket.sent).toEqual(['update'])
+    text().insert(0, 'later')
+    expect(socket.sent).toEqual(['update', 'update'])
+  })
+
+  test('edits made between theirs go out with ours', () => {
+    const socket = sockets()[0]!
+    socket.sent = []
+    provider.hold()
+    socket.receive({ type: 'update', update: theirs })
+    socket.receive(presence('Sato'))
+    let calls = 0
+    provider.release(() => {
+      calls += 1
+      text().insert(0, 'x')
+    })
+    expect(calls).toBe(2)
+    expect(socket.sent).toEqual(['update'])
+  })
+
+  test('a reconnect waits too, but the page already shows it is online', () => {
+    provider.hold()
+    text().insert(0, 'mine')
+    vi.advanceTimersByTime(60_000)
+    expect(provider.getState().status).toBe('offline')
+    vi.advanceTimersByTime(1_000)
+    const socket = sockets()[1]!
+    socket.receive({ type: 'sync-step-1', stateVector: emptyState })
+    socket.receive({ type: 'sync-step-2', update: theirs })
+    expect(provider.getState()).toMatchObject({ status: 'online', saved: false })
+    expect(text().toString()).toBe('mine')
+    expect(socket.sent).not.toContain('sync-step-2')
+
+    provider.release()
+    expect(text().toString()).toMatch(/theirs/)
+    expect(socket.sent).toContain('sync-step-2')
+  })
+
+  test('people stay, however long it takes', () => {
+    // Yjs does not use the simulated clock for this, so the last sign of life is moved back.
+    const passMinute = () => {
+      for (const meta of provider.awareness.meta.values()) meta.lastUpdated -= 60_000
+      vi.advanceTimersByTime(4_000)
+    }
+    sockets()[0]!.receive(presence('Sato'))
+    provider.hold()
+    passMinute()
+    expect(names()).toEqual(['Sato'])
+    provider.release()
+    expect(names()).toEqual(['Sato'])
+    passMinute()
+    expect(names()).toEqual([])
   })
 })
 

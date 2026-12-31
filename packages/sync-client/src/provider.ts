@@ -82,6 +82,8 @@ export class SyncProvider {
   #caughtUp = false
   /** Whether the connection is open and the server knows who we are. */
   #isReady = false
+  /** What others did since {@link hold}, and what we did. Null while nothing has to wait. */
+  #held: { incoming: (() => void)[]; outgoing: Uint8Array[] } | null = null
 
   constructor({
     url,
@@ -133,12 +135,48 @@ export class SyncProvider {
     if (this.#socket) this.#drop()
   }
 
+  /**
+   * Until {@link release}, others do not see our edits, and we do not see anything that
+   * they do. This is like a slow connection for both, and Yjs merges late edits like any others.
+   */
+  hold(): void {
+    if (this.#held) return
+    this.#held = { incoming: [], outgoing: [] }
+    this.#setPresenceSeen(Infinity)
+  }
+
+  /** Edits made in {@link afterEach}, which runs after each change by others, go out with ours. */
+  release(afterEach = (): void => {}): void {
+    if (!this.#held) return
+    this.#setPresenceSeen(Date.now())
+    const { incoming, outgoing } = this.#held
+    for (const apply of incoming) {
+      apply()
+      afterEach()
+    }
+    this.#held = null
+    if (outgoing.length > 0) this.#sendChange('update', Y.mergeUpdates(outgoing))
+  }
+
   destroy(): void {
+    this.release()
     this.disconnect()
     this.doc.off('update', this.#onUpdate)
     this.awareness.off('update', this.#onAwarenessUpdate)
     this.awareness.destroy()
     this.#listeners.clear()
+  }
+
+  #whenReleased(apply: () => void): void {
+    if (this.#held) this.#held.incoming.push(apply)
+    else apply()
+  }
+
+  /** Yjs drops people it has not heard from for 30 seconds. While news is held, that means nothing. */
+  #setPresenceSeen(lastUpdated: number): void {
+    for (const [id, meta] of this.awareness.meta) {
+      if (id !== this.doc.clientID) meta.lastUpdated = lastUpdated
+    }
   }
 
   #open(): void {
@@ -159,7 +197,8 @@ export class SyncProvider {
   /** The server ignores everything before the sign-in, so nothing may be sent earlier. */
   async #signIn(socket: WebSocket, getToken: () => Promise<string>): Promise<void> {
     const token = await getToken().catch(() => null)
-    if (socket !== this.#socket) return
+    // The connection can end while we wait.
+    if (socket !== this.#socket || socket.readyState !== this.#WebSocket.OPEN) return
     if (token === null) return this.#drop()
     socket.send(encodeMessage({ type: 'sign-in', token }) as Uint8Array<ArrayBuffer>)
     this.#greet()
@@ -188,9 +227,11 @@ export class SyncProvider {
     // Without a connection we no longer know who else is here. Their clocks are forgotten
     // too. Otherwise the same people would look like old news after reconnecting, and stay
     // hidden until their next refresh, up to 15 seconds later.
-    const others = [...this.awareness.meta.keys()].filter((id) => id !== this.doc.clientID)
-    removeAwarenessStates(this.awareness, others, this)
-    for (const id of others) this.awareness.meta.delete(id)
+    this.#whenReleased(() => {
+      const others = [...this.awareness.meta.keys()].filter((id) => id !== this.doc.clientID)
+      removeAwarenessStates(this.awareness, others, this)
+      for (const id of others) this.awareness.meta.delete(id)
+    })
 
     if (code !== null && isFinalClose(code)) {
       this.disconnect()
@@ -228,25 +269,34 @@ export class SyncProvider {
       case 'access':
         return this.#setState({ access: message.access })
       case 'sync-step-1':
-        if (!this.canEdit) return
-        this.#sendChange('sync-step-2', Y.encodeStateAsUpdate(this.doc, message.stateVector))
-        this.#caughtUp = true
-        return
+        return this.#answer(this.#socket, message.stateVector)
       case 'sync-step-2':
-        Y.applyUpdate(this.doc, message.update, this)
         this.#failures = 0
-        return this.#setState({ status: 'online', loaded: true })
+        this.#setState({ status: 'online' })
+        return this.#whenReleased(() => {
+          Y.applyUpdate(this.doc, message.update, this)
+          this.#setState({ loaded: true })
+        })
       case 'saved':
         this.#savedCount = message.count
         if (this.#caughtUp && this.#savedCount === this.#sent) this.#setState({ saved: true })
         return
       case 'update':
-        return Y.applyUpdate(this.doc, message.update, this)
+        return this.#whenReleased(() => Y.applyUpdate(this.doc, message.update, this))
       case 'awareness':
-        return applyAwarenessUpdate(this.awareness, message.update, this)
+        return this.#whenReleased(() => applyAwarenessUpdate(this.awareness, message.update, this))
       case 'query-awareness':
         return this.#sendPresence()
     }
+  }
+
+  /** Tells the server what it is missing. That includes our held edits, so it has to wait like them. */
+  #answer(socket: WebSocket | null, stateVector: Uint8Array): void {
+    this.#whenReleased(() => {
+      if (!this.canEdit || socket !== this.#socket) return
+      this.#sendChange('sync-step-2', Y.encodeStateAsUpdate(this.doc, stateVector))
+      this.#caughtUp = true
+    })
   }
 
   #askForChanges(): void {
@@ -262,7 +312,8 @@ export class SyncProvider {
   #onUpdate = (update: Uint8Array, origin: unknown): void => {
     if (origin === this) return
     this.#setState({ saved: false })
-    this.#sendChange('update', update)
+    if (this.#held) this.#held.outgoing.push(update)
+    else this.#sendChange('update', update)
   }
 
   /** The server turns down changes from viewers, so they are not sent at all. */

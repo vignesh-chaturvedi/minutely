@@ -8,6 +8,7 @@ if (!process.env.FIRESTORE_EMULATOR_HOST) {
 }
 // The emulators tell us which project they run.
 const FIREBASE_PROJECT_ID = process.env.GCLOUD_PROJECT!
+const { COMPOSITION_GATE = 'on' } = process.env
 process.env.E2E_SYNC_SERVER = `http://localhost:${syncPort}`
 
 export default defineConfig({
@@ -25,7 +26,7 @@ export default defineConfig({
     {
       // Always the production build: development mode behaves differently.
       command: `pnpm --filter @minutely/web build && pnpm --filter @minutely/web start --port ${webPort}`,
-      env: { SYNC_URL: `ws://localhost:${syncPort}`, FIREBASE_PROJECT_ID },
+      env: { SYNC_URL: `ws://localhost:${syncPort}`, FIREBASE_PROJECT_ID, COMPOSITION_GATE },
       url: `http://localhost:${webPort}`,
       timeout: 120_000,
     },

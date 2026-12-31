@@ -22,7 +22,9 @@
     "test:e2e": "playwright install chromium && playwright test",
     "bench:load": "pnpm with-emulators \"pnpm --filter @minutely/bench load\"",
     "bench:storage": "pnpm with-emulators \"pnpm --filter @minutely/bench storage\"",
-    "bench:writes": "pnpm with-emulators \"pnpm --filter @minutely/bench writes\""
+    "bench:writes": "pnpm with-emulators \"pnpm --filter @minutely/bench writes\"",
+    "bench:ime": "pnpm with-emulators \"node bench/ime.ts\"",
+    "ime:partner": "node scripts/ime-partner.ts"
   },
   "devDependencies": {
     "@firebase/rules-unit-testing": "6.0.0",
