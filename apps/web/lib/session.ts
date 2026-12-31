@@ -1,6 +1,12 @@
 import { CloseCode } from '@minutely/protocol'
 import { SyncProvider, type SyncState } from '@minutely/sync-client'
-import { META_FIELD, SPEAKERS_FIELD, TRANSCRIPT_FIELD, type Speaker } from '@minutely/transcript/document'
+import {
+  META_FIELD,
+  shareEmptyBlocks,
+  SPEAKERS_FIELD,
+  TRANSCRIPT_FIELD,
+  type Speaker,
+} from '@minutely/transcript/document'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { IndexeddbPersistence } from 'y-indexeddb'
 import type { Awareness } from 'y-protocols/awareness'
@@ -37,6 +43,7 @@ export interface SessionOptions {
 
 export function openSession({ syncUrl, room, account, keepCopy }: SessionOptions): Session {
   const doc = new Y.Doc()
+  shareEmptyBlocks(doc)
   const provider = new SyncProvider({ url: syncUrl, room, doc, getToken: account.getToken })
   provider.awareness.setLocalStateField('user', loadUser())
 

@@ -14,6 +14,8 @@ export interface Person {
   paragraph(text: string): Locator
   /** All the text, one line per paragraph or heading. */
   lines(): Promise<string[]>
+  /** Clicks into the paragraph that contains this text, exactly before its nth character. */
+  placeCaret(text: string, offset: number): Promise<void>
   /** Pulls the plug, or puts it back. */
   setOnline(isOnline: boolean): Promise<void>
 }
@@ -25,6 +27,25 @@ interface Fixtures {
   profile(name: string): Promise<BrowserContext>
   /** Opens a transcript as another person, in a new profile unless one is given. */
   join(name: string, options?: { context?: BrowserContext; id?: string }): Promise<Person>
+}
+
+/** Both count the text of a paragraph without the names on the carets in it. */
+function setCaret(paragraph: Element, offset: number): void {
+  const texts = document.createTreeWalker(paragraph, NodeFilter.SHOW_TEXT)
+  for (let node = texts.nextNode() as Text | null; node; node = texts.nextNode() as Text | null) {
+    if (node.parentElement!.closest('.collaboration-carets__caret')) continue
+    if (offset <= node.length) return getSelection()!.setPosition(node, offset)
+    offset -= node.length
+  }
+}
+
+function getCaret(paragraph: Element): number {
+  const range = document.createRange()
+  range.setStart(paragraph, 0)
+  range.setEnd(getSelection()!.focusNode!, getSelection()!.focusOffset)
+  const before = range.cloneContents()
+  for (const caret of before.querySelectorAll('.collaboration-carets__caret')) caret.remove()
+  return before.textContent!.replace(/[\u2060\uFEFF]/g, '').length
 }
 
 /**
@@ -91,6 +112,16 @@ export const test = base.extend<Fixtures>({
         transcript,
         status,
         setOnline,
+        placeCaret: async (text, offset) => {
+          const paragraph = transcript.locator('.segment-text', { hasText: text })
+          await paragraph.click()
+          // An edit that arrives at the same moment can put the caret back, so look again.
+          await expect(async () => {
+            await paragraph.evaluate(setCaret, offset)
+            await page.waitForTimeout(30)
+            expect(await paragraph.evaluate(getCaret)).toBe(offset)
+          }).toPass()
+        },
         paragraph: (text) => transcript.locator('.segment-text', { hasText: text }),
         lines: () =>
           transcript.evaluate((element) =>

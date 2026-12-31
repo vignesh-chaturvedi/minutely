@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     "./document": "./src/document.ts",
+    "./place": "./src/place.ts",
     "./sample": "./src/sample.ts",
     "./schema": "./src/schema.ts"
   },

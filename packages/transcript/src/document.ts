@@ -67,6 +67,24 @@ export function encodeTranscript(transcript: Transcript): Uint8Array {
   return update
 }
 
+/**
+ * Gives every paragraph that is added here a shared text right away, even an empty one.
+ *
+ * The Yjs binding of the editor waits until someone types. When two people start the same
+ * empty paragraph, each then makes a text of their own, and both browsers try to join the
+ * two at the same moment. That can leave letters in twice.
+ */
+export function shareEmptyBlocks(doc: Y.Doc): void {
+  doc.getXmlFragment(TRANSCRIPT_FIELD).observe((event, { local }) => {
+    if (!local) return
+    for (const { content } of event.changes.added) {
+      for (const block of content.getContent()) {
+        if (block instanceof Y.XmlElement && block.length === 0) block.insert(0, [new Y.XmlText()])
+      }
+    }
+  })
+}
+
 /** Formats a position in the recording, such as 0:07, 12:30 or 1:02:03. */
 export function formatTime(ms: number): string {
   const total = Math.floor(ms / 1000)

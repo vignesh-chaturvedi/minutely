@@ -68,6 +68,41 @@ test('Enter splits a paragraph for the same speaker, and Enter again starts a se
   await expect.poll(() => tanaka.lines()).toEqual(before)
 })
 
+test('the caret stays in its sentence when someone splits the paragraph above it', async ({ join }) => {
+  const [sato, tanaka] = await Promise.all([join('佐藤'), join('田中')])
+  await sato.paragraph(SHORT).click()
+  await sato.page.keyboard.press(LINE_END)
+  await sato.page.keyboard.type('before-')
+  await expect(tanaka.paragraph(SHORT)).toContainText('before-')
+  await tanaka.placeCaret(SHORT, 'ありがとうございます。'.length)
+  await tanaka.page.keyboard.press('Enter')
+  await expect.poll(async () => (await sato.lines())[SHORT_INDEX]).toBe('ありがとうございます。')
+
+  await sato.page.keyboard.type('after')
+  await expect.poll(async () => (await tanaka.lines())[SHORT_INDEX + 1]).toMatch(/ですか。before-after$/)
+  expect(await sato.lines()).toEqual(await tanaka.lines())
+})
+
+test('two people type in the same empty paragraph and their words stay whole', async ({ join }) => {
+  const [sato, tanaka] = await Promise.all([join('佐藤'), join('田中')])
+  await sato.paragraph(SHORT).click()
+  await sato.page.keyboard.press(LINE_END)
+  await sato.page.keyboard.press('Enter')
+  await expect.poll(async () => (await tanaka.lines())[SHORT_INDEX + 1]).toBe('')
+  await tanaka.paragraph(SHORT).click()
+  await tanaka.page.keyboard.press(LINE_END)
+  await tanaka.page.keyboard.press('ArrowRight')
+
+  await Promise.all([
+    sato.page.keyboard.type('one-long-word', { delay: 30 }),
+    tanaka.page.keyboard.type('ANOTHER-WORD', { delay: 35 }),
+  ])
+  await expect
+    .poll(async () => (await sato.lines())[SHORT_INDEX + 1])
+    .toMatch(/^(one-long-wordANOTHER-WORD|ANOTHER-WORDone-long-word)$/)
+  await expect.poll(() => tanaka.lines()).toEqual(await sato.lines())
+})
+
 test('a page with an old schema stops editing and offers a reload', async ({ profile, room }) => {
   const page = await (await profile('佐藤')).newPage()
   let refuse: (() => Promise<void>) | undefined

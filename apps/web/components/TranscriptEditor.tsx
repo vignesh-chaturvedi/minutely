@@ -6,6 +6,7 @@ import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
 import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
 import { useEffect, useState } from 'react'
+import { KeepPlace } from '../lib/keep-place'
 import { useSharedSpeakers, type Session } from '../lib/session'
 import { loadUser } from '../lib/user'
 import { useMessages } from './LocaleContext'
@@ -23,6 +24,7 @@ export function TranscriptEditor({ session, editable }: { session: Session; edit
     SegmentWithLabel,
     Collaboration.configure({ document: session.doc, field: TRANSCRIPT_FIELD }),
     CollaborationCaret.configure({ provider: session.provider, user: loadUser() }),
+    KeepPlace,
   ])
   const editor = useEditor({
     // This component only ever renders in the browser.
