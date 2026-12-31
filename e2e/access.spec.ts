@@ -77,6 +77,8 @@ test('a guest who signs in keeps their transcripts, and finds them on another de
     const opened = page.waitForEvent('popup')
     await page.getByRole('button', { name: 'Googleでログイン' }).click()
     const popup = await opened
+    // Its buttons do nothing until its scripts have arrived.
+    await popup.waitForLoadState()
     if (isNew) {
       await popup.getByRole('button', { name: 'Add new account' }).click()
       // The fields of the emulator's page have no accessible names.
