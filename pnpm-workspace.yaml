@@ -1,9 +1,14 @@
 packages:
   - apps/*
   - packages/*
+  - bench
 
 # Install scripts are off unless a dependency needs one to work.
 allowBuilds:
   '@firebase/util': false
   protobufjs: false
   re2: false
+
+overrides:
+  # The official sync server, used in tests only. It works without its database.
+  'y-websocket>y-leveldb': '-'

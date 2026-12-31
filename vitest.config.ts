@@ -7,6 +7,8 @@ export default defineConfig({
         test: {
           name: 'unit',
           include: ['{apps,packages}/*/src/**/*.test.ts', 'scripts/**/*.test.ts'],
+          // Real sockets are quick, but CI machines are sometimes busy.
+          testTimeout: 15_000,
         },
       },
       {

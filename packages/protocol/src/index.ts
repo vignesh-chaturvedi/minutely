@@ -9,3 +9,28 @@ export interface HealthResponse {
   status: 'ok'
   schemaVersion: number
 }
+
+/** Room ids appear in web addresses, so they stay short and plain. */
+export function isRoomId(value: string): boolean {
+  return /^[A-Za-z0-9_-]{1,64}$/.test(value)
+}
+
+/**
+ * Reasons the server closes a connection. Following the y-websocket convention,
+ * 4400 to 4499 means that trying again cannot help, and 4500 to 4599 means try later.
+ */
+export const CloseCode = {
+  /** Set by the WebSocket layer when a message is over the size limit. */
+  MessageTooBig: 1009,
+  ServerRestart: 1012,
+  InvalidMessage: 4400,
+  OutdatedClient: 4426,
+  ServerBusy: 4503,
+} as const
+
+/** Whether a client should stop reconnecting after this close code. */
+export function isFinalClose(code: number): boolean {
+  return code === CloseCode.MessageTooBig || (code >= 4400 && code < 4500)
+}
+
+export { decodeMessage, encodeMessage, type Message } from './messages.ts'

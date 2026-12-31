@@ -1,0 +1,16 @@
+{
+  "name": "@minutely/transcript",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./document": "./src/document.ts",
+    "./sample": "./src/sample.ts",
+    "./schema": "./src/schema.ts"
+  },
+  "dependencies": {
+    "@tiptap/core": "3.35.3",
+    "@tiptap/pm": "3.35.3",
+    "yjs": "13.6.33"
+  }
+}

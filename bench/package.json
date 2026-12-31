@@ -1,0 +1,14 @@
+{
+  "name": "@minutely/bench",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "load": "node load.ts"
+  },
+  "dependencies": {
+    "@minutely/sync-client": "workspace:*",
+    "@minutely/transcript": "workspace:*",
+    "yjs": "13.6.33"
+  }
+}

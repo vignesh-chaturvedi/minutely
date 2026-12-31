@@ -8,6 +8,18 @@
     "start": "node src/main.ts"
   },
   "dependencies": {
-    "@minutely/protocol": "workspace:*"
+    "@minutely/protocol": "workspace:*",
+    "@minutely/transcript": "workspace:*",
+    "lib0": "0.2.121",
+    "ws": "8.23.4",
+    "y-protocols": "1.0.7",
+    "yjs": "13.6.33"
+  },
+  "devDependencies": {
+    "@minutely/sync-client": "workspace:*",
+    "@types/ws": "8.18.2",
+    "fast-check": "5.0.1",
+    "y-websocket": "3.1.0",
+    "y-websocket-2": "npm:y-websocket@2.1.0"
   }
 }

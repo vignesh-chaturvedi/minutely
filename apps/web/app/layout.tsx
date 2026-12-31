@@ -1,16 +1,21 @@
 import type { Metadata } from 'next'
 import type { ReactNode } from 'react'
+import { LocaleProvider } from '../components/LocaleContext'
+import { getLocale } from '../lib/locale'
+import { messages } from '../lib/messages'
 import './globals.css'
 
-export const metadata: Metadata = {
-  title: 'Minutely',
-  description: '会議の文字起こしを、みんなで同時に編集できるエディター',
+export async function generateMetadata(): Promise<Metadata> {
+  return { title: 'Minutely', description: messages[await getLocale()].tagline }
 }
 
-export default function RootLayout({ children }: { children: ReactNode }) {
+export default async function RootLayout({ children }: { children: ReactNode }) {
+  const locale = await getLocale()
   return (
-    <html lang="ja">
-      <body>{children}</body>
+    <html lang={locale}>
+      <body>
+        <LocaleProvider locale={locale}>{children}</LocaleProvider>
+      </body>
     </html>
   )
 }

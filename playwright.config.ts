@@ -7,6 +7,7 @@ export default defineConfig({
   testDir: 'e2e',
   forbidOnly: !!process.env.CI,
   retries: 0,
+  fullyParallel: true,
   reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: `http://localhost:${webPort}`,
@@ -17,6 +18,7 @@ export default defineConfig({
     {
       // Always the production build: development mode behaves differently.
       command: `pnpm --filter @minutely/web build && pnpm --filter @minutely/web start --port ${webPort}`,
+      env: { SYNC_URL: `ws://localhost:${syncPort}` },
       url: `http://localhost:${webPort}`,
       timeout: 120_000,
     },
