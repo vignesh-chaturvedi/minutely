@@ -1,0 +1,9 @@
+packages:
+  - apps/*
+  - packages/*
+
+# Install scripts are off unless a dependency needs one to work.
+allowBuilds:
+  '@firebase/util': false
+  protobufjs: false
+  re2: false

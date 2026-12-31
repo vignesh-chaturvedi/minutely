@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2024", "DOM"] },
+  "include": ["*.ts", "apps/sync", "packages", "firebase", "scripts", "e2e"],
+  "exclude": ["**/node_modules"]
+}

@@ -1,0 +1,13 @@
+{
+  "name": "@minutely/sync",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch --env-file-if-exists=../../.env.local src/main.ts",
+    "start": "node src/main.ts"
+  },
+  "dependencies": {
+    "@minutely/protocol": "workspace:*"
+  }
+}
