@@ -1,0 +1,16 @@
+{
+  "indexes": [
+    {
+      "collectionGroup": "transcripts",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "ownerUid", "order": "ASCENDING" },
+        { "fieldPath": "createdAt", "order": "DESCENDING" }
+      ]
+    }
+  ],
+  "fieldOverrides": [
+    { "collectionGroup": "updates", "fieldPath": "data", "indexes": [] },
+    { "collectionGroup": "snapshots", "fieldPath": "data", "indexes": [] }
+  ]
+}

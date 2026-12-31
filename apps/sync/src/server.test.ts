@@ -1,29 +1,31 @@
-import { CloseCode, encodeMessage, SCHEMA_VERSION } from '@minutely/protocol'
+import { once } from 'node:events'
+import { CloseCode, decodeMessage, encodeMessage, SCHEMA_VERSION } from '@minutely/protocol'
 import { SyncProvider } from '@minutely/sync-client'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { Awareness, encodeAwarenessUpdate } from 'y-protocols/awareness'
 import * as Y from 'yjs'
 import { createSyncServer, type SyncServer, type SyncServerOptions } from './server.ts'
-import { closeCode, until } from './testing.ts'
+import { MemoryStore } from './storage/memory-store.ts'
+import { closeCode, SignedInWebSocket, testOptions, until } from './testing.ts'
 
 let server: SyncServer
 const cleanups: (() => void)[] = []
 
-async function start(options?: SyncServerOptions): Promise<string> {
-  server = createSyncServer(options)
+async function start(options?: Partial<SyncServerOptions>): Promise<string> {
+  server = createSyncServer({ ...testOptions(), ...options })
   return `127.0.0.1:${await server.listen(0, '127.0.0.1')}`
 }
 
 function open(host: string, path: string): WebSocket {
-  const socket = new WebSocket(`ws://${host}${path}`)
+  const socket = new SignedInWebSocket(`ws://${host}${path}`)
   cleanups.push(() => socket.terminate())
   return socket
 }
 
-function connect(host: string, room = 'test'): SyncProvider {
+function connect(host: string, room = 'test', person = 'someone'): SyncProvider {
   const doc = new Y.Doc()
-  const provider = new SyncProvider({ url: `ws://${host}`, room, doc })
+  const provider = new SyncProvider({ url: `ws://${host}`, room, doc, getToken: async () => person })
   cleanups.push(() => {
     provider.destroy()
     doc.destroy()
@@ -97,8 +99,8 @@ test('cuts off a client that stops reading, and nobody else', async () => {
   const host = await start({ maxBufferedBytes: 1024 * 1024 })
   const [writer, reader] = [connect(host), connect(host)]
   await until('both are online', () => isOnline(writer)() && isOnline(reader)())
-  const statusChanges = vi.fn()
-  for (const provider of [writer, reader]) provider.subscribe(statusChanges)
+  const statuses = new Set<string>()
+  for (const provider of [writer, reader]) provider.subscribe(() => statuses.add(provider.getState().status))
 
   // The others can see the stuck client leave, even though it reads nothing itself.
   const presence = new Awareness(new Y.Doc())
@@ -122,7 +124,7 @@ test('cuts off a client that stops reading, and nobody else', async () => {
   }
   expect(isHere()).toBe(false)
   expect(sent).toBeGreaterThan(1024 * 1024)
-  expect(statusChanges).not.toHaveBeenCalled()
+  expect([...statuses]).toEqual(['online'])
 })
 
 test('ends a connection that stops answering pings', async () => {
@@ -157,7 +159,8 @@ test('keeps a room for a while after everyone leaves, then frees it', async () =
 })
 
 test('a client reconnects by itself after the server restarts', async () => {
-  const host = await start()
+  const { store } = testOptions()
+  const host = await start({ store })
   const provider = connect(host)
   await until('it is online', isOnline(provider))
   provider.doc.getText('t').insert(0, '前')
@@ -165,9 +168,133 @@ test('a client reconnects by itself after the server restarts', async () => {
   await until('it notices', () => provider.getState().status === 'offline')
   provider.doc.getText('t').insert(1, '後')
 
-  server = createSyncServer()
+  server = createSyncServer({ ...testOptions(), store })
   await server.listen(Number(host.split(':')[1]), '127.0.0.1')
   await until('it is back', isOnline(provider))
   const other = connect(host)
   await until('nothing was lost', () => other.doc.getText('t').toString() === '前後')
+})
+
+describe('access', () => {
+  const store = () => {
+    const transcripts = new MemoryStore()
+    const document = Y.encodeStateAsUpdate(new Y.Doc())
+    transcripts.put('test', { title: '定例会議', ownerUid: 'owner', linkRole: 'view', document })
+    return transcripts
+  }
+  const share = (host: string, person: string, linkRole: unknown, id = 'test') =>
+    fetch(`http://${host}/transcripts/${id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${person}` },
+      body: JSON.stringify({ linkRole }),
+    })
+  const textOf = (provider: SyncProvider) => provider.doc.getText('t').toString()
+
+  test('nothing a viewer sends changes the document', async () => {
+    const host = await start({ store: store() })
+    const owner = connect(host, 'test', 'owner')
+    await until('the owner is online', isOnline(owner))
+    owner.doc.getText('t').insert(0, '議事録')
+
+    // A page that ignores its role: it sends edits in both of the ways there are.
+    const forged = new Y.Doc()
+    forged.getText('t').insert(0, '改ざん')
+    const update = Y.encodeStateAsUpdate(forged)
+    const viewer = open(host, `/rooms/test?schema=${SCHEMA_VERSION}`)
+    await once(viewer, 'open')
+    for (let i = 0; i < 100; i += 1) {
+      viewer.send(encodeMessage({ type: i % 2 ? 'update' : 'sync-step-2', update }))
+    }
+    // The answer to this comes after all of them were handled.
+    const answered = new Promise((resolve) => {
+      viewer.on('message', (data) => decodeMessage(data as Buffer).type === 'sync-step-2' && resolve(null))
+    })
+    viewer.send(encodeMessage({ type: 'sync-step-1', stateVector: Y.encodeStateVector(new Y.Doc()) }))
+    await answered
+
+    const reader = connect(host, 'test', 'reader')
+    await until('a new reader has the text', () => textOf(reader) !== '')
+    expect(textOf(reader)).toBe('議事録')
+    expect(textOf(owner)).toBe('議事録')
+    expect(reader.getState().access).toEqual({ role: 'view', linkRole: 'view' })
+  })
+
+  test('a new link role applies to people who are already here', async () => {
+    const host = await start({ store: store() })
+    const [owner, guest] = [connect(host, 'test', 'owner'), connect(host, 'test', 'guest')]
+    await until('both are online', () => isOnline(owner)() && isOnline(guest)())
+    expect(guest.canEdit).toBe(false)
+
+    expect((await share(host, 'owner', 'edit')).status).toBe(200)
+    await until('the guest may edit', () => guest.canEdit)
+    guest.doc.getText('t').insert(0, '追記')
+    await until('the owner sees it', () => textOf(owner) === '追記')
+    await until('it is saved', () => guest.getState().saved)
+
+    expect((await share(host, 'owner', 'none')).status).toBe(200)
+    await until('the guest is out', () => guest.getState().status === 'refused')
+    expect(guest.getState().closeCode).toBe(CloseCode.NoAccess)
+    expect(owner.getState().status).toBe('online')
+  })
+
+  test.each([
+    ['someone who is not the owner', 'guest', 'edit', 'test', 403],
+    ['someone who is not signed in', '', 'edit', 'test', 401],
+    ['a role that does not exist', 'owner', 'admin', 'test', 400],
+    ['a transcript that does not exist', 'owner', 'edit', 'other', 404],
+  ])('sharing is refused for %s', async (_name, person, linkRole, id, status) => {
+    const host = await start({ store: store() })
+    expect((await share(host, person, linkRole, id)).status).toBe(status)
+  })
+
+  test.each([
+    ['a transcript that does not exist', 'missing', 'guest', CloseCode.NotFound],
+    ['a sign-in that is not valid', 'test', '', CloseCode.NotSignedIn],
+  ])('a connection is refused for %s', async (_name, room, person, code) => {
+    const provider = connect(await start({ store: store() }), room, person)
+    await until('it is refused', () => provider.getState().status === 'refused')
+    expect(provider.getState().closeCode).toBe(code)
+    expect(server.roomCount).toBe(0)
+  })
+
+  test('a connection that never signs in is closed', async () => {
+    const host = await start({ signInTimeoutMs: 50 })
+    expect(await closeCode(new WebSocket(`ws://${host}/rooms/test?schema=${SCHEMA_VERSION}`))).toBe(CloseCode.NotSignedIn)
+  })
+
+  test('a problem with the database is worth another try', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = store()
+    broken.open = () => Promise.reject(new Error('no answer'))
+    const socket = open(await start({ store: broken }), `/rooms/test?schema=${SCHEMA_VERSION}`)
+    expect(await closeCode(socket)).toBe(CloseCode.ServerBusy)
+    expect(errors).toHaveBeenCalledOnce()
+    errors.mockRestore()
+  })
+
+  test('people find their own transcripts, and nobody else does', async () => {
+    const host = await start({ store: store() })
+    const as = (person: string) => ({ headers: { authorization: `Bearer ${person}` } })
+    const created = await fetch(`http://${host}/transcripts`, { method: 'POST', ...as('sato') })
+    const { id } = (await created.json()) as { id: string }
+    const list = async (person: string) => (await fetch(`http://${host}/transcripts`, as(person))).json()
+    expect(await list('sato')).toEqual({ transcripts: [expect.objectContaining({ id, title: '定例会議' })] })
+    expect(await list('tanaka')).toEqual({ transcripts: [] })
+  })
+})
+
+test('stopping the server saves what was typed a moment ago', async () => {
+  const { store } = testOptions()
+  const host = await start({ store })
+  const provider = connect(host)
+  await until('it is online', isOnline(provider))
+  provider.doc.getText('t').insert(0, '直前')
+  await until('it reached the server', () => server.roomCount === 1)
+  const other = connect(host)
+  await until('another person has it', () => other.doc.getText('t').toString() === '直前')
+  await server.close()
+
+  const saved = new Y.Doc()
+  for (const update of (await store.open('test'))!.updates) Y.applyUpdate(saved, update)
+  expect(saved.getText('t').toString()).toBe('直前')
 })

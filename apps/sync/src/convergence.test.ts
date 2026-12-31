@@ -4,12 +4,21 @@ import { sampleTranscript } from '@minutely/transcript/sample'
 import * as fc from 'fast-check'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import * as Y from 'yjs'
-import { Room } from './room.ts'
+import { Room, type Saves } from './room.ts'
 import { SimulatedNetwork } from './simulated-network.ts'
 
 const RUNS = 1_000
 const CLIENTS = 3
 const sample = encodeTranscript(sampleTranscript)
+
+/** Saving is tested elsewhere. Here everything is safe at once. */
+const saves: Saves = { whenSaved: (_key, callback) => callback(), forget() {} }
+
+function openRoom(document?: Uint8Array): Room {
+  const doc = new Y.Doc()
+  if (document) Y.applyUpdate(doc, document)
+  return new Room(doc, saves)
+}
 
 type Action =
   | { type: 'insert'; block: number; at: number; text: string }
@@ -91,7 +100,7 @@ test(`${RUNS} random runs with delays, repeats and disconnects all converge`, { 
   await fc.assert(
     fc.property(steps, fc.integer(), (script, seed) => {
       const random = randomFrom(seed)
-      const room = new Room(sample)
+      const room = openRoom(sample)
       const network = new SimulatedNetwork(room, random)
       const localUpdates: Uint8Array[] = [sample]
 
@@ -151,10 +160,13 @@ test(`${RUNS} random runs with delays, repeats and disconnects all converge`, { 
 })
 
 test('a client that reconnects never disappears for the others', () => {
-  const room = new Room(null)
-  const network = new SimulatedNetwork(room, randomFrom(1))
+  const room = openRoom()
+  // Every delay is 90% of its maximum. The new connection is then open after about a
+  // second, and the server notices the end of the old one after 2.7 seconds.
+  const random = () => 0.9
+  const network = new SimulatedNetwork(room, random)
   const [mover, watcher] = ['mover', 'watcher'].map((name) => {
-    const provider = new SyncProvider({ url: '', room: 'test', doc: new Y.Doc(), WebSocket: network.socketFor(name) })
+    const provider = new SyncProvider({ url: '', room: 'test', doc: new Y.Doc(), random, WebSocket: network.socketFor(name) })
     provider.connect()
     return provider
   }) as [SyncProvider, SyncProvider]
@@ -163,7 +175,6 @@ test('a client that reconnects never disappears for the others', () => {
   const id = mover.doc.clientID
   const removals = vi.fn()
   watcher.awareness.on('change', ({ removed }: { removed: number[] }) => removed.includes(id) && removals())
-  // The new connection opens within a second. The server drops the old one up to 3 seconds later.
   network.cut('mover')
   network.restore('mover')
   vi.advanceTimersByTime(30_000)

@@ -2,7 +2,7 @@
 
 import { useState, type KeyboardEvent } from 'react'
 import { useParticipants, type Session } from '../lib/session'
-import { loadUser, saveUser } from '../lib/user'
+import { loadUser, MAX_NAME_LENGTH, saveUser } from '../lib/user'
 import { useMessages } from './LocaleContext'
 
 export function Participants({ session }: { session: Session }) {
@@ -50,7 +50,7 @@ export function NameField({ session }: { session: Session }) {
       <span className="visually-hidden">{t.yourName}</span>
       <input
         defaultValue={user.name}
-        maxLength={20}
+        maxLength={MAX_NAME_LENGTH}
         autoComplete="nickname"
         title={t.yourName}
         onBlur={(event) => rename(event.currentTarget)}

@@ -10,10 +10,10 @@ import { doc, getDoc, setDoc } from 'firebase/firestore'
 import { getBytes, ref, uploadString } from 'firebase/storage'
 import { deleteApp, initializeApp, type App } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
-import { getFirestore } from 'firebase-admin/firestore'
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'vitest'
+import { FirebaseIdentity } from '../apps/sync/src/identity.ts'
+import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 
-const projectId = 'demo-minutely'
+const projectId = process.env.GCLOUD_PROJECT!
 let rules: RulesTestEnvironment
 let admin: App
 
@@ -25,8 +25,6 @@ beforeAll(async () => {
   })
   admin = initializeApp({ projectId })
 })
-
-beforeEach(() => rules.clearFirestore())
 
 afterAll(async () => {
   await rules.cleanup()
@@ -49,24 +47,17 @@ describe('browser access is denied', () => {
   })
 })
 
-describe('server access', () => {
-  test('stores bytes, and refuses a second write to the same log entry', async () => {
-    const entry = getFirestore(admin).doc('transcripts/t1/updates/0000000001')
-    await entry.create({ data: Buffer.from([1, 2, 3]) })
-
-    await expect(entry.create({ data: Buffer.from([9]) })).rejects.toThrow(/ALREADY_EXISTS/)
-    expect((await entry.get()).get('data')).toEqual(Buffer.from([1, 2, 3]))
-  })
-
-  test('verifies the token of an anonymous user', async () => {
+describe('sign-in', () => {
+  test('accepts the token of a guest, and nothing else', async () => {
     const client = initializeClientApp({ projectId, apiKey: 'demo' }, 'auth-test')
     const auth = getClientAuth(client)
     connectAuthEmulator(auth, `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}`, {
       disableWarnings: true,
     })
     const { user } = await signInAnonymously(auth)
-    const token = await getAuth(admin).verifyIdToken(await user.getIdToken())
-    expect(token.uid).toBe(user.uid)
+    const identity = new FirebaseIdentity(getAuth(admin))
+    expect(await identity.verify(await user.getIdToken())).toBe(user.uid)
+    expect(await identity.verify('nonsense')).toBeNull()
     await deleteClientApp(client)
   })
 })

@@ -13,7 +13,7 @@ import type { Awareness } from 'y-protocols/awareness'
 import { WebsocketProvider } from 'y-websocket'
 import * as Y from 'yjs'
 import { createSyncServer } from './server.ts'
-import { until } from './testing.ts'
+import { SignedInWebSocket, testOptions, until } from './testing.ts'
 
 interface Client {
   doc: Y.Doc
@@ -27,7 +27,7 @@ interface Client {
 const clients = {
   ours(url: string, room: string): Client {
     const doc = new Y.Doc()
-    const provider = new SyncProvider({ url, room, doc })
+    const provider = new SyncProvider({ url, room, doc, getToken: async () => 'someone' })
     return {
       doc,
       awareness: provider.awareness,
@@ -44,7 +44,10 @@ const clients = {
       // Otherwise two clients in one process would talk without the server.
       disableBc: true,
       params: { schema: String(SCHEMA_VERSION) },
+      WebSocketPolyfill: SignedInWebSocket as unknown as typeof WebSocket,
     })
+    // Our server also tells clients what they may do and what is saved.
+    for (const type of [101, 102]) provider.messageHandlers[type] = () => {}
     return {
       doc,
       awareness: provider.awareness,
@@ -58,7 +61,7 @@ const clients = {
 
 const servers = {
   async ours() {
-    const server = createSyncServer()
+    const server = createSyncServer(testOptions())
     const port = await server.listen(0, '127.0.0.1')
     return { url: `ws://127.0.0.1:${port}`, stop: () => server.close() }
   },

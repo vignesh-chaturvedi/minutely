@@ -1,13 +1,17 @@
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { CloseCode, isRoomId, SCHEMA_VERSION, type HealthResponse } from '@minutely/protocol'
+import { CloseCode, decodeMessage, isRoomId, SCHEMA_VERSION, type LinkRole } from '@minutely/protocol'
 import { WebSocketServer, type WebSocket } from 'ws'
-import { Room, type Peer } from './room.ts'
+import { createApi, type ApiOptions } from './api.ts'
+import { accessFor, PoolFullError, RoomPool, type OpenRoom } from './room-pool.ts'
+import type { Peer } from './room.ts'
+import type { SaveQueueOptions } from './storage/save-queue.ts'
 
-export interface SyncServerOptions {
-  /** Returns the saved document of a room, or null to start an empty one. */
-  loadDocument?: (roomId: string) => Uint8Array | null
+export interface SyncServerOptions extends Pick<ApiOptions, 'store' | 'identity' | 'template'> {
+  saving?: SaveQueueOptions
   pingIntervalMs?: number
+  /** How long a new connection may take to say who it is. */
+  signInTimeoutMs?: number
   /** The largest message a client may send. */
   maxMessageBytes?: number
   /** How much may wait to be sent to one client before it is cut off. */
@@ -20,60 +24,97 @@ export interface SyncServerOptions {
 export interface SyncServer {
   /** Starts the server and returns its port. */
   listen(port: number, host?: string): Promise<number>
-  /** Disconnects everyone and stops. Clients reconnect on their own. */
+  /** Disconnects everyone, saves everything and stops. Clients reconnect on their own. */
   close(): Promise<void>
   readonly roomCount: number
 }
 
-interface OpenRoom {
-  room: Room
-  expiry?: NodeJS.Timeout
-}
-
 export function createSyncServer({
-  loadDocument = () => null,
+  store,
+  identity,
+  template,
+  saving,
   pingIntervalMs = 30_000,
+  signInTimeoutMs = 10_000,
   maxMessageBytes = 4 * 1024 * 1024,
   maxBufferedBytes = 8 * 1024 * 1024,
   maxRooms = 100,
-  emptyRoomTtlMs = 10 * 60_000,
-}: SyncServerOptions = {}): SyncServer {
-  const rooms = new Map<string, OpenRoom>()
+  emptyRoomTtlMs = 30_000,
+}: SyncServerOptions): SyncServer {
+  const pool = new RoomPool({ store, saving, maxRooms, emptyRoomTtlMs })
   const alive = new WeakSet<WebSocket>()
-
-  function enterRoom(id: string): OpenRoom {
-    let entry = rooms.get(id)
-    if (!entry) {
-      entry = { room: new Room(loadDocument(id)) }
-      rooms.set(id, entry)
-    }
-    clearTimeout(entry.expiry)
-    return entry
-  }
-
-  function leaveRoom(id: string, entry: OpenRoom): void {
-    if (entry.room.size > 0) return
-    entry.expiry = setTimeout(() => {
-      rooms.delete(id)
-      entry.room.destroy()
-    }, emptyRoomTtlMs)
-    entry.expiry.unref()
-  }
 
   function accept(socket: WebSocket, roomId: string, schemaVersion: number): void {
     socket.on('error', () => socket.terminate())
+    alive.add(socket)
+    socket.on('pong', () => alive.add(socket))
 
     if (!(schemaVersion >= SCHEMA_VERSION)) {
       return socket.close(CloseCode.OutdatedClient, 'reload to get the current version')
     }
     // During a release the page can be newer than the server for a moment.
-    const isNewer = schemaVersion > SCHEMA_VERSION
-    if (isNewer || (!rooms.has(roomId) && rooms.size >= maxRooms)) {
-      return socket.close(CloseCode.ServerBusy, 'try again later')
-    }
+    if (schemaVersion > SCHEMA_VERSION) return socket.close(CloseCode.ServerBusy, 'try again later')
 
-    const entry = enterRoom(roomId)
-    const peer: Peer = {
+    const signInTimer = setTimeout(
+      () => socket.close(CloseCode.NotSignedIn, 'sign in first'),
+      signInTimeoutMs,
+    )
+    socket.once('close', () => clearTimeout(signInTimer))
+    socket.once('message', (data) => {
+      clearTimeout(signInTimer)
+      void enter(socket, roomId, data as Buffer)
+    })
+  }
+
+  /** Checks who this is and lets them in. */
+  async function enter(socket: WebSocket, roomId: string, firstMessage: Buffer): Promise<void> {
+    // The client does not wait for an answer before it sends more. Messages that are
+    // here already are kept for later, and the rest stays in the network.
+    const early: Buffer[] = []
+    const keep = (data: unknown) => early.push(data as Buffer)
+    socket.on('message', keep)
+    socket.pause()
+
+    const refusal = await admit(socket, roomId, firstMessage, () => {
+      socket.off('message', keep)
+      return early
+    }).catch((error: unknown) => {
+      if (!(error instanceof PoolFullError)) console.error('could not open a transcript:', error)
+      return CloseCode.ServerBusy
+    })
+    socket.resume()
+    if (refusal !== null) {
+      socket.off('message', keep)
+      socket.close(refusal)
+    }
+  }
+
+  /** Returns the reason to refuse them, or null once they are in. */
+  async function admit(
+    socket: WebSocket,
+    roomId: string,
+    firstMessage: Buffer,
+    takeEarly: () => Buffer[],
+  ): Promise<number | null> {
+    const token = readToken(firstMessage)
+    const uid = token === null ? null : await identity.verify(token)
+    if (uid === null) return CloseCode.NotSignedIn
+    const entry = await pool.open(roomId)
+    if (!entry) return CloseCode.NotFound
+    const access = accessFor(entry.sharing, uid)
+    if (!access) return CloseCode.NoAccess
+    if (socket.readyState !== socket.OPEN) return null
+
+    const peer = peerFor(socket)
+    pool.join(entry, peer, uid, access)
+    socket.on('close', () => pool.leave(entry, peer))
+    for (const data of takeEarly()) entry.room.receive(peer, data)
+    socket.on('message', (data) => entry.room.receive(peer, data as Buffer))
+    return null
+  }
+
+  function peerFor(socket: WebSocket): Peer {
+    return {
       send(message) {
         if (socket.readyState !== socket.OPEN) return
         // A client that cannot keep up would fill the server's memory. It
@@ -83,27 +124,25 @@ export function createSyncServer({
       },
       close: (code, reason) => socket.close(code, reason),
     }
-
-    alive.add(socket)
-    socket.on('pong', () => alive.add(socket))
-    socket.on('message', (data) => entry.room.receive(peer, data as Buffer))
-    socket.on('close', () => {
-      entry.room.leave(peer)
-      leaveRoom(roomId, entry)
-    })
-    entry.room.join(peer)
   }
 
-  const http = createServer((request, response) => {
-    if (request.method === 'GET' && request.url === '/healthz') {
-      const body: HealthResponse = { status: 'ok', schemaVersion: SCHEMA_VERSION }
-      response.writeHead(200, { 'content-type': 'application/json' })
-      response.end(JSON.stringify(body))
-      return
+  /** Applies a new link role to everyone who is connected right now. */
+  async function onLinkRoleChange(id: string, linkRole: LinkRole): Promise<void> {
+    const entry: OpenRoom | null = await pool.peek(id)
+    if (!entry) return
+    entry.sharing = { ...entry.sharing, linkRole }
+    for (const [peer, uid] of entry.people) {
+      const access = accessFor(entry.sharing, uid)
+      if (access) entry.room.setAccess(peer, access)
+      else {
+        // Out of the room first, because closing a connection takes a moment.
+        pool.leave(entry, peer)
+        peer.close(CloseCode.NoAccess, 'no longer shared')
+      }
     }
-    response.writeHead(404).end()
-  })
+  }
 
+  const http = createServer(createApi({ store, identity, template, onLinkRoleChange }))
   const sockets = new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes })
 
   http.on('upgrade', (request, socket, head) => {
@@ -129,7 +168,7 @@ export function createSyncServer({
 
   return {
     get roomCount() {
-      return rooms.size
+      return pool.size
     },
     listen: (port, host) =>
       new Promise((resolve, reject) => {
@@ -146,11 +185,16 @@ export function createSyncServer({
       http.closeIdleConnections()
       await closed
       clearTimeout(giveUp)
-      for (const { room, expiry } of rooms.values()) {
-        clearTimeout(expiry)
-        room.destroy()
-      }
-      rooms.clear()
+      await pool.close()
     },
+  }
+}
+
+function readToken(data: Buffer): string | null {
+  try {
+    const message = decodeMessage(data)
+    return message.type === 'sign-in' ? message.token : null
+  } catch {
+    return null
   }
 }

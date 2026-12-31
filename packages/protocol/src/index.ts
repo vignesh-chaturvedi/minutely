@@ -24,7 +24,12 @@ export const CloseCode = {
   MessageTooBig: 1009,
   ServerRestart: 1012,
   InvalidMessage: 4400,
+  /** The sign-in is missing, expired or not valid. */
+  NotSignedIn: 4401,
+  NoAccess: 4403,
+  NotFound: 4404,
   OutdatedClient: 4426,
+  /** Too many open transcripts, or the database does not answer. */
   ServerBusy: 4503,
 } as const
 
@@ -33,4 +38,5 @@ export function isFinalClose(code: number): boolean {
   return code === CloseCode.MessageTooBig || (code >= 4400 && code < 4500)
 }
 
+export { isLinkRole, isRole, LINK_ROLES, type Access, type LinkRole, type Role } from './access.ts'
 export { decodeMessage, encodeMessage, type Message } from './messages.ts'

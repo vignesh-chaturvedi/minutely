@@ -27,6 +27,7 @@ export function TranscriptEditor({ session, editable }: { session: Session; edit
   const editor = useEditor({
     // This component only ever renders in the browser.
     immediatelyRender: true,
+    editable,
     extensions,
     editorProps: { attributes: { class: 'transcript', lang: 'ja', 'aria-label': t.editor } },
   })

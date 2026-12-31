@@ -3,6 +3,8 @@ export interface User {
   color: string
 }
 
+export const MAX_NAME_LENGTH = 20
+
 const STORAGE_KEY = 'minutely.user'
 
 /** Caret colours. Each one is dark enough for white text on top. */
@@ -15,7 +17,7 @@ function pick<T>(items: readonly T[]): T {
   return items[Math.floor(Math.random() * items.length)] as T
 }
 
-/** Everyone is a guest until sign-in exists. This browser keeps its name and colour. */
+/** The name and colour that others see. They belong to this browser, not to the account. */
 export function loadUser(): User {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? 'null') as Partial<User> | null

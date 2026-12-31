@@ -85,7 +85,7 @@ export class SimulatedNetwork {
 
     setTimeout(() => {
       if (!link.isUp) return
-      this.#room.join(peer)
+      this.#room.join(peer, { role: 'edit', linkRole: 'edit' })
       socket.readyState = SimulatedSocket.OPEN
       socket.onopen?.()
     }, this.#delay(200))

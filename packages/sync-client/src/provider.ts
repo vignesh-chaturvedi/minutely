@@ -3,6 +3,7 @@ import {
   encodeMessage,
   isFinalClose,
   SCHEMA_VERSION,
+  type Access,
   type Message,
 } from '@minutely/protocol'
 import {
@@ -26,6 +27,10 @@ export interface SyncState {
   status: SyncStatus
   /** Whether the document has arrived at least once. */
   loaded: boolean
+  /** Whether the server has confirmed that every edit made here is in the database. */
+  saved: boolean
+  /** What we may do. Null until the server says so. */
+  access: Access | null
   /** Why the server refused the connection. */
   closeCode: number | null
 }
@@ -35,6 +40,8 @@ export interface SyncProviderOptions {
   url: string
   room: string
   doc: Y.Doc
+  /** Returns a token that says who we are. Asked again for every connection. */
+  getToken?: () => Promise<string>
   WebSocket?: typeof WebSocket
   random?: () => number
 }
@@ -50,20 +57,42 @@ export class SyncProvider {
   readonly doc: Y.Doc
   readonly awareness: Awareness
   readonly #url: string
+  readonly #getToken: SyncProviderOptions['getToken']
   readonly #WebSocket: typeof WebSocket
   readonly #random: () => number
   readonly #listeners = new Set<() => void>()
 
-  #state: SyncState = { status: 'connecting', loaded: false, closeCode: null }
+  #state: SyncState = {
+    status: 'connecting',
+    loaded: false,
+    saved: true,
+    access: null,
+    closeCode: null,
+  }
   #wanted = false
   #socket: WebSocket | null = null
   #failures = 0
   #retry: ReturnType<typeof setTimeout> | undefined
   #check: ReturnType<typeof setInterval> | undefined
   #silentChecks = 0
+  /** Document messages sent on this connection, and how many of them are saved. */
+  #sent = 0
+  #savedCount = 0
+  /** Whether the server got everything it was missing when we connected. */
+  #caughtUp = false
+  /** Whether the connection is open and the server knows who we are. */
+  #isReady = false
 
-  constructor({ url, room, doc, WebSocket = globalThis.WebSocket, random = Math.random }: SyncProviderOptions) {
+  constructor({
+    url,
+    room,
+    doc,
+    getToken,
+    WebSocket = globalThis.WebSocket,
+    random = Math.random,
+  }: SyncProviderOptions) {
     this.#url = `${url}/rooms/${room}?schema=${SCHEMA_VERSION}`
+    this.#getToken = getToken
     this.#WebSocket = WebSocket
     this.#random = random
     this.doc = doc
@@ -116,16 +145,32 @@ export class SyncProvider {
     const socket = new this.#WebSocket(this.#url)
     this.#socket = socket
     socket.binaryType = 'arraybuffer'
-    socket.onopen = () => {
-      this.#askForChanges()
-      // Setting the same state again gives it a newer clock. The server then knows that
-      // this connection replaces the old one, even if it has not noticed the old one die.
-      this.awareness.setLocalState(this.awareness.getLocalState())
-    }
+    socket.onopen = () => (this.#getToken ? void this.#signIn(socket, this.#getToken) : this.#greet())
     socket.onmessage = (event: MessageEvent<ArrayBuffer>) => this.#receive(new Uint8Array(event.data))
     socket.onclose = (event) => this.#closed(event.code)
     this.#silentChecks = 0
+    this.#sent = 0
+    this.#savedCount = 0
+    this.#caughtUp = false
+    this.#isReady = false
     this.#check = setInterval(this.#checkConnection, CHECK_INTERVAL_MS)
+  }
+
+  /** The server ignores everything before the sign-in, so nothing may be sent earlier. */
+  async #signIn(socket: WebSocket, getToken: () => Promise<string>): Promise<void> {
+    const token = await getToken().catch(() => null)
+    if (socket !== this.#socket) return
+    if (token === null) return this.#drop()
+    socket.send(encodeMessage({ type: 'sign-in', token }) as Uint8Array<ArrayBuffer>)
+    this.#greet()
+  }
+
+  #greet(): void {
+    this.#isReady = true
+    this.#askForChanges()
+    // Setting the same state again gives it a newer clock. The server then knows that
+    // this connection replaces the old one, even if it has not noticed the old one die.
+    this.awareness.setLocalState(this.awareness.getLocalState())
   }
 
   /** Gives up on the current connection without waiting for the network to agree. */
@@ -180,14 +225,21 @@ export class SyncProvider {
     this.#silentChecks = 0
     const message = decodeMessage(data)
     switch (message.type) {
-      case 'sync-step-1': {
-        const update = Y.encodeStateAsUpdate(this.doc, message.stateVector)
-        return this.#send({ type: 'sync-step-2', update })
-      }
+      case 'access':
+        return this.#setState({ access: message.access })
+      case 'sync-step-1':
+        if (!this.canEdit) return
+        this.#sendChange('sync-step-2', Y.encodeStateAsUpdate(this.doc, message.stateVector))
+        this.#caughtUp = true
+        return
       case 'sync-step-2':
         Y.applyUpdate(this.doc, message.update, this)
         this.#failures = 0
         return this.#setState({ status: 'online', loaded: true })
+      case 'saved':
+        this.#savedCount = message.count
+        if (this.#caughtUp && this.#savedCount === this.#sent) this.#setState({ saved: true })
+        return
       case 'update':
         return Y.applyUpdate(this.doc, message.update, this)
       case 'awareness':
@@ -208,7 +260,18 @@ export class SyncProvider {
   }
 
   #onUpdate = (update: Uint8Array, origin: unknown): void => {
-    if (origin !== this) this.#send({ type: 'update', update })
+    if (origin === this) return
+    this.#setState({ saved: false })
+    this.#sendChange('update', update)
+  }
+
+  /** The server turns down changes from viewers, so they are not sent at all. */
+  get canEdit(): boolean {
+    return this.#state.access?.role !== 'view'
+  }
+
+  #sendChange(type: 'update' | 'sync-step-2', update: Uint8Array): void {
+    if (this.canEdit && this.#send({ type, update })) this.#sent += 1
   }
 
   /**
@@ -221,14 +284,16 @@ export class SyncProvider {
   }
 
   /** Anything not sent while offline is covered by the sync steps after reconnecting. */
-  #send(message: Message): void {
-    if (this.#socket?.readyState !== this.#WebSocket.OPEN) return
+  #send(message: Message): boolean {
+    if (!this.#isReady || this.#socket?.readyState !== this.#WebSocket.OPEN) return false
     this.#socket.send(encodeMessage(message) as Uint8Array<ArrayBuffer>)
+    return true
   }
 
   #setState(change: Partial<SyncState>): void {
     const next = { ...this.#state, ...change }
-    if (next.status === this.#state.status && next.loaded === this.#state.loaded) return
+    const keys = Object.keys(change) as (keyof SyncState)[]
+    if (keys.every((key) => next[key] === this.#state[key])) return
     this.#state = next
     for (const listener of this.#listeners) listener()
   }

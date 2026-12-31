@@ -1,6 +1,11 @@
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import type { WebSocket } from 'ws'
+import { encodeMessage } from '@minutely/protocol'
+import { WebSocket } from 'ws'
+import * as Y from 'yjs'
+import type { Identity } from './identity.ts'
+import { MemoryStore } from './storage/memory-store.ts'
+import type { OpenedTranscript } from './storage/store.ts'
 
 /** Waits for a condition, checking often. Fails with a clear message instead of hanging. */
 export async function until(what: string, condition: () => boolean, timeoutMs = 5_000): Promise<void> {
@@ -14,4 +19,53 @@ export async function until(what: string, condition: () => boolean, timeoutMs = 
 export async function closeCode(socket: WebSocket): Promise<number> {
   const [code] = (await once(socket, 'close')) as [number]
   return code
+}
+
+/** A store in which every address is an empty transcript that anyone may edit. */
+export class EmptyTranscripts extends MemoryStore {
+  override async open(id: string): Promise<OpenedTranscript | null> {
+    const document = Y.encodeStateAsUpdate(new Y.Doc())
+    return (
+      (await super.open(id)) ??
+      (this.put(id, { title: id, ownerUid: 'nobody', linkRole: 'edit', document }), super.open(id))
+    )
+  }
+}
+
+/** In tests, a token is simply the name of the person. An empty one is not valid. */
+export const namesAsTokens: Identity = { verify: async (token) => token || null }
+
+export const testOptions = () => ({
+  store: new EmptyTranscripts(),
+  identity: namesAsTokens,
+  template: { title: '定例会議', document: Y.encodeStateAsUpdate(new Y.Doc()) },
+})
+
+/** Signs in before anything else, for clients that do not know about signing in. */
+export class SignedInWebSocket extends WebSocket {
+  constructor(address: string | URL, protocols?: string | string[]) {
+    super(address, protocols)
+    this.once('open', () => this.send(encodeMessage({ type: 'sign-in', token: 'someone' })))
+  }
+}
+
+/** Signs in to the local sign-in emulator as a new guest, and returns the token. */
+export async function guestToken(): Promise<string> {
+  const url = `http://${process.env.FIREBASE_AUTH_EMULATOR_HOST}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ returnSecureToken: true }),
+  })
+  return ((await response.json()) as { idToken: string }).idToken
+}
+
+/** Creates a copy of the sample on a running server and returns its id. */
+export async function createSample(server: string, token: string): Promise<string> {
+  const response = await fetch(`${server}/transcripts`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) throw new Error(`the server refused to create a transcript: ${response.status}`)
+  return ((await response.json()) as { id: string }).id
 }

@@ -1,0 +1,14 @@
+{
+  "$schema": "https://raw.githubusercontent.com/firebase/firebase-tools/master/schema/firebase-config.json",
+  "firestore": { "rules": "firebase/firestore.rules", "indexes": "firebase/firestore.indexes.json" },
+  "storage": { "rules": "firebase/storage.rules" },
+  "emulators": {
+    "auth": { "port": 9098 },
+    "firestore": { "port": 8081, "websocketPort": 9151 },
+    "storage": { "port": 9198 },
+    "hub": { "port": 4401 },
+    "logging": { "port": 4501 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
+  }
+}

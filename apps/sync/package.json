@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./testing": "./src/testing.ts",
+    "./storage": "./src/storage/firestore-store.ts",
+    "./storage/store": "./src/storage/store.ts",
+    "./server": "./src/server.ts"
+  },
   "scripts": {
     "dev": "node --watch --env-file-if-exists=../../.env.local src/main.ts",
     "start": "node src/main.ts"
@@ -10,6 +16,7 @@
   "dependencies": {
     "@minutely/protocol": "workspace:*",
     "@minutely/transcript": "workspace:*",
+    "firebase-admin": "14.7.0",
     "lib0": "0.2.121",
     "ws": "8.23.4",
     "y-protocols": "1.0.7",

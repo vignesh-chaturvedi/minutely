@@ -7,7 +7,8 @@ same time, the audio stays in sync with the text, and an AI drafts the summary a
 アイテムの下書きを AI が作成します。
 
 **Status:** early development. Several people can edit one transcript live, through a sync server written
-for this project. Saving, Japanese input handling, audio and the AI summary come next.
+for this project. Edits are saved in Firestore, work without a connection, and merge when it returns.
+Japanese input handling, audio and the AI summary come next.
 
 ## Run it
 
@@ -19,9 +20,10 @@ pnpm install
 pnpm dev
 ```
 
-Open http://localhost:3000/t/demo in two windows and type in both. Every address under `/t/` is its own
-copy of a sample meeting. Nothing is saved yet: a transcript disappears ten minutes after the last person
-leaves, or when the server stops.
+Open http://localhost:3000, create a sample transcript, and open its link in a second browser. Everyone
+starts as a guest. Signing in with Google goes to a local stand-in, so any made-up account works.
+Transcripts and accounts stay in `.emulator-data` when you stop with Ctrl-C. The local sign-in service
+ends every session when it restarts, so sign in again to see your list. Links work either way.
 
 ## How syncing works
 
@@ -38,17 +40,51 @@ The server pings every 30 seconds, limits message sizes, disconnects anyone who 
 behind, and refuses pages with an older document format. The client reconnects with growing, random
 delays, and notices a dead connection even when the browser still reports it as open.
 
+## How saving works
+
+"Saved" on the page means that Firestore has confirmed every edit made in that window.
+
+1. The server collects the edits of a room for up to two seconds and adds them to a log in Firestore as
+   one entry. Then it tells each browser how many of its messages are now saved.
+2. After 200 entries or 512 KiB, the server writes the whole document as a snapshot, in pieces of at most
+   900 KiB, because Firestore refuses documents over 1 MiB. One transaction switches to the new snapshot.
+   Only then are the old entries deleted, and only those that the snapshot contains.
+3. Opening a transcript reads the snapshot and every entry that is left. The order does not matter, and
+   reading an edit twice is harmless, so a crash at any step leaves a readable document. Two servers can
+   even save the same transcript at once.
+
+The browser keeps its own copy in IndexedDB. Edits made without a connection go there, survive closing the
+tab, and reach the server on the next visit.
+
+## Who can do what
+
+Everyone has a Firebase account, and starts as an anonymous guest. The owner of a transcript chooses what
+its link allows: editing, viewing or nothing. The server checks this for every message, and a change
+applies at once to everyone who is connected. Browsers never talk to Firestore: its rules refuse everything.
+
+## Known limits
+
+- The page itself needs a connection to open. Once open, it keeps working without one.
+- The offline copy stays in the browser after signing out.
+- Someone who loses the right to edit while offline loses the edits that were not saved yet. The page says so.
+
 ## Measured
 
 | What | Result | How to repeat it |
 | --- | --- | --- |
 | Official Yjs client on this server, and this client on the official server | 20 of 20 cases pass | `pnpm static:unit` |
 | Three clients editing at random, with delays, repeated messages and disconnects | 1,000 of 1,000 runs end identical | `pnpm static:unit` |
-| Two browsers typing in one paragraph at once | Same text within 1 second | `pnpm test:e2e` |
-| 20 people, one edit a second each: time for an edit to reach another person | p50 1.71 ms, p95 3.49 ms | `pnpm bench:load` |
+| Two browsers typing in one paragraph at once | Same text within 1 second | `pnpm with-emulators "pnpm test:e2e"` |
+| Two browsers offline, 50 edits each in the same paragraph, then reconnecting | 20 of 20 runs end identical, with every edit present | `pnpm with-emulators "pnpm test:e2e"` |
+| Server killed at a random moment, 100 times | 0 edits lost that were shown as saved | `pnpm with-emulators "pnpm test:emulators"` |
+| Crash before and after each step of writing a snapshot | Document readable every time | `pnpm with-emulators "pnpm test:emulators"` |
+| 100 edits sent by someone who may only view | 0 accepted | `pnpm static:unit` |
+| Four people typing without a pause for ten minutes | 1,782 log entries an hour, plus 12 writes and 1,200 deletes for snapshots | `pnpm bench:writes` |
+| Opening a document of 2.4 MB, stored in 3 pieces | p50 49 ms, p95 86 ms | `pnpm bench:storage` |
+| 20 people, one edit a second each: time for an edit to reach another person | p50 2.39 ms, p95 4.98 ms | `pnpm bench:load` |
 
-The last row comes from [bench/results/load.json](bench/results/load.json): one Apple M2, with the server
-and all clients on the same computer, so it does not include any network.
+The last three rows come from [bench/results](bench/results): one Apple M2, with the server, the clients and
+the Firestore emulator on the same computer. They do not include any network, and a real Firestore is slower.
 
 ## Check it
 
@@ -56,25 +92,27 @@ and all clients on the same computer, so it does not include any network.
 pnpm check
 ```
 
-This runs everything CI runs. The first run also downloads Chromium and the emulators.
+This runs everything CI runs, and also works while `pnpm dev` is open. The first run downloads Chromium and
+the emulators.
 
 | Command | What it checks |
 | --- | --- |
 | `pnpm check:static` | Lint, types, unit tests, and writing rules for docs and commit messages |
-| `pnpm test:emulators` | Security rules and server access against local Firestore, Auth and Storage |
-| `pnpm test:e2e` | The production build, with two people in separate Chromium windows |
+| `pnpm test` | Everything that needs the emulators: both rows below |
+| `pnpm with-emulators "pnpm test:emulators"` | Saving, crashes, security rules and sign-in against local Firestore, Auth and Storage |
+| `pnpm with-emulators "pnpm test:e2e"` | The production build, with several people in separate Chromium windows |
 
 ## Layout
 
 | Path | Contents |
 | --- | --- |
 | `apps/web` | Next.js app |
-| `apps/sync` | Node.js sync server |
-| `packages/protocol` | The messages between the browser and the server |
-| `packages/sync-client` | The browser side of syncing: connecting, reconnecting and presence |
+| `apps/sync` | Node.js sync server, and saving in Firestore |
+| `packages/protocol` | The messages between the browser and the server, and the roles |
+| `packages/sync-client` | The browser side of syncing: connecting, reconnecting, presence, and knowing what is saved |
 | `packages/transcript` | The document format, its editing rules and a sample |
 | `bench` | Benchmarks and their saved results |
-| `firebase` | Security rules and their tests |
+| `firebase` | Security rules, indexes and their tests |
 | `e2e` | Playwright tests |
 | `scripts` | Repository checks |
 

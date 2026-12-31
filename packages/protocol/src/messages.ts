@@ -1,9 +1,11 @@
 import * as decoding from 'lib0/decoding'
 import * as encoding from 'lib0/encoding'
+import { isLinkRole, isRole, type Access } from './access.ts'
 
 /**
  * The messages the browser and the server exchange. The bytes are the standard
- * Yjs WebSocket format, so other Yjs clients and servers understand them.
+ * Yjs WebSocket format, so other Yjs clients and servers understand them. The last
+ * three are additions. The server uses them only with clients that signed in.
  *
  * Both sides open with sync-step-1 ("this is what I have") and answer the other
  * side's with sync-step-2 ("this is what you are missing"). After that, each edit
@@ -16,10 +18,19 @@ export type Message =
   /** Who is here and where their caret is. Never saved. */
   | { type: 'awareness'; update: Uint8Array }
   | { type: 'query-awareness' }
+  /** Who is connecting. Sent first, because web addresses end up in logs. */
+  | { type: 'sign-in'; token: string }
+  /** What this client may do. Sent on joining, and again when it changes. */
+  | { type: 'access'; access: Access }
+  /** The first `count` document messages of this connection are in the database. */
+  | { type: 'saved'; count: number }
 
 const SYNC = 0
 const AWARENESS = 1
 const QUERY_AWARENESS = 3
+const SIGN_IN = 100
+const ACCESS = 101
+const SAVED = 102
 
 const SYNC_STEP_1 = 0
 const SYNC_STEP_2 = 1
@@ -42,6 +53,15 @@ export function encodeMessage(message: Message): Uint8Array {
         return write([AWARENESS], message.update)
       case 'query-awareness':
         return write([QUERY_AWARENESS])
+      case 'sign-in':
+        write([SIGN_IN])
+        return encoding.writeVarString(encoder, message.token)
+      case 'access':
+        write([ACCESS])
+        encoding.writeVarString(encoder, message.access.role)
+        return encoding.writeVarString(encoder, message.access.linkRole)
+      case 'saved':
+        return write([SAVED, message.count])
     }
   })
 }
@@ -63,6 +83,16 @@ export function decodeMessage(bytes: Uint8Array): Message {
       return { type: 'awareness', update: decoding.readVarUint8Array(decoder) }
     case QUERY_AWARENESS:
       return { type: 'query-awareness' }
+    case SIGN_IN:
+      return { type: 'sign-in', token: decoding.readVarString(decoder) }
+    case ACCESS: {
+      const role = decoding.readVarString(decoder)
+      const linkRole = decoding.readVarString(decoder)
+      if (!isRole(role) || !isLinkRole(linkRole)) throw new Error('Unknown role')
+      return { type: 'access', access: { role, linkRole } }
+    }
+    case SAVED:
+      return { type: 'saved', count: decoding.readVarUint(decoder) }
     default:
       throw new Error(`Unknown message type ${type}`)
   }

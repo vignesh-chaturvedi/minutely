@@ -2,12 +2,14 @@
  * Twenty people in one transcript, each making one edit a second. Measures how
  * long an edit takes to reach every other person, on one computer.
  *
- * The server is a separate process. All clients share this one, so the numbers
- * include the time 20 documents need to apply each edit one after another.
+ * The server is a separate process and saves to the Firestore emulator. All
+ * clients share this one, so the numbers include the time 20 documents need to
+ * apply each edit one after another.
  */
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { createSample, guestToken } from '@minutely/sync/testing'
 import { SyncProvider } from '@minutely/sync-client'
 import { TRANSCRIPT_FIELD } from '@minutely/transcript/document'
 import * as Y from 'yjs'
@@ -19,17 +21,20 @@ const PORT = 1236
 const GOAL_P95_MS = 50
 
 const server = spawn(process.execPath, [new URL('../apps/sync/src/main.ts', import.meta.url).pathname], {
-  env: { ...process.env, PORT: String(PORT) },
+  env: { ...process.env, PORT: String(PORT), FIREBASE_PROJECT_ID: process.env.GCLOUD_PROJECT },
   stdio: ['ignore', 'pipe', 'inherit'],
 })
 await once(server.stdout, 'data')
+
+const token = await guestToken()
+const room = await createSample(`http://localhost:${PORT}`, token)
 
 const sentAt = new Map<string, number>()
 const deliveries: number[] = []
 
 const clients = Array.from({ length: CLIENTS }, () => {
   const doc = new Y.Doc()
-  const provider = new SyncProvider({ url: `ws://localhost:${PORT}`, room: 'load', doc })
+  const provider = new SyncProvider({ url: `ws://localhost:${PORT}`, room, doc, getToken: async () => token })
   // An edit is known by its author and the author's clock right after making it.
   doc.on('afterTransaction', ({ beforeState, afterState }: Y.Transaction) => {
     const now = performance.now()
@@ -69,7 +74,6 @@ for (const { doc, provider } of clients) {
   provider.destroy()
   doc.destroy()
 }
-server.kill()
 
 const edits = CLIENTS * SECONDS
 const expected = edits * (CLIENTS - 1)
@@ -87,6 +91,7 @@ const result = {
   },
 }
 console.log(result)
+server.kill()
 
 if (deliveries.length !== expected) throw new Error(`expected ${expected} deliveries`)
 if (texts.size !== 1) throw new Error('the clients ended with different texts')

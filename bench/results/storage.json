@@ -1,0 +1,21 @@
+{
+  "measuredOn": "2026-12-31",
+  "machine": {
+    "cpu": "Apple M2",
+    "platform": "darwin",
+    "node": "v26.12.1"
+  },
+  "documentBytes": 2426336,
+  "paragraphs": 13000,
+  "pieces": 3,
+  "largestPieceBytes": 921600,
+  "loads": 50,
+  "readMs": {
+    "p50": 10.18,
+    "p95": 21.77
+  },
+  "readAndBuildMs": {
+    "p50": 48.95,
+    "p95": 86.08
+  }
+}

@@ -17,3 +17,6 @@ next-env.d.ts
 playwright-report/
 test-results/
 *-debug.log
+
+# Transcripts and guests of the local emulators
+.emulator-data/

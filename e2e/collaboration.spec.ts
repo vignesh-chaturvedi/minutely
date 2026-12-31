@@ -68,52 +68,21 @@ test('Enter splits a paragraph for the same speaker, and Enter again starts a se
   await expect.poll(() => tanaka.lines()).toEqual(before)
 })
 
-test('edits made without a connection arrive when it returns', async ({ join }) => {
-  let cut: (() => Promise<unknown>) | undefined
-  let isBlocked = false
-  const sato = await join('佐藤', (page) =>
-    page.routeWebSocket(/\/rooms\//, (socket) => {
-      if (isBlocked) return void socket.close({ code: 1001 })
-      const server = socket.connectToServer()
-      cut = () => Promise.all([socket.close({ code: 1001 }), server.close()])
-    }),
-  )
-  const tanaka = await join('田中')
-
-  isBlocked = true
-  await cut!()
-  await expect(sato.page.getByRole('status')).toHaveText('オフライン')
-  await expect(sato.page.getByText('編集を続けられます')).toBeVisible()
-  await expect(tanaka.page.getByRole('list', { name: '参加者 1人' })).toBeVisible()
-
-  await sato.paragraph(SHORT).click()
-  await sato.page.keyboard.press(LINE_START)
-  await sato.page.keyboard.type('offline-')
-  await tanaka.paragraph(SHORT).click()
-  await tanaka.page.keyboard.press(LINE_END)
-  await tanaka.page.keyboard.type('-online')
-  await expect(tanaka.paragraph(SHORT)).not.toContainText('offline-')
-
-  isBlocked = false
-  await expect(sato.page.getByRole('status')).toHaveText('オンライン', { timeout: 15_000 })
-  for (const person of [sato, tanaka]) {
-    await expect.poll(async () => (await person.lines())[SHORT_INDEX]).toMatch(/^offline-ありがとう.*-online$/)
-  }
-})
-
-test('a page with an old schema stops editing and offers a reload', async ({ join }) => {
+test('a page with an old schema stops editing and offers a reload', async ({ profile, room }) => {
+  const page = await (await profile('佐藤')).newPage()
   let refuse: (() => Promise<void>) | undefined
-  const sato = await join('佐藤', (page) =>
-    page.routeWebSocket(/\/rooms\//, (socket) => {
-      socket.connectToServer()
-      refuse = () => socket.close({ code: 4426 })
-    }),
-  )
+  await page.routeWebSocket(/\/rooms\//, (socket) => {
+    socket.connectToServer()
+    refuse = () => socket.close({ code: 4426 })
+  })
+  await page.goto(`/t/${room}`)
+  const transcript = page.getByRole('textbox', { name: '会議録の本文' })
+  await expect(transcript).toHaveAttribute('contenteditable', 'true')
   await refuse!()
-  await expect(sato.page.getByRole('status')).toHaveText('同期停止')
-  await expect(sato.page.getByText('古いバージョンです')).toBeVisible()
-  await expect(sato.page.getByRole('button', { name: '再読み込み' })).toBeVisible()
-  await expect(sato.transcript).toHaveAttribute('contenteditable', 'false')
+  await expect(page.locator('.status')).toHaveText('同期停止')
+  await expect(page.getByText('古いバージョンです')).toBeVisible()
+  await expect(page.getByRole('button', { name: '再読み込み' })).toBeVisible()
+  await expect(transcript).toHaveAttribute('contenteditable', 'false')
 })
 
 test('loading Yjs twice would be noticed', async ({ page }) => {

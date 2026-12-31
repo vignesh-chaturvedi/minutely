@@ -51,13 +51,19 @@ h1 {
 }
 
 button,
-input {
+input,
+select {
   font: inherit;
   color: inherit;
 }
 
 button {
   cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.6;
+  cursor: default;
 }
 
 .visually-hidden {
@@ -86,6 +92,19 @@ button {
   background: color-mix(in oklab, var(--accent) 88%, var(--text));
 }
 
+.button-quiet {
+  min-height: 2.5rem;
+  padding-inline: 0.875rem;
+  border: 1px solid var(--control-line);
+  background: transparent;
+  color: inherit;
+  font-size: 0.875rem;
+}
+
+.button-quiet:hover {
+  background: var(--surface-raised);
+}
+
 /* Home */
 
 .home {
@@ -109,6 +128,61 @@ button {
 .hint {
   color: var(--text-muted);
   font-size: 0.875rem;
+}
+
+.own-transcripts {
+  width: 100%;
+}
+
+.own-transcripts h2 {
+  font-size: 1rem;
+}
+
+.own-transcripts ul {
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.own-transcripts li {
+  border-top: 1px solid var(--line);
+}
+
+.own-transcripts a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 1rem;
+  padding: 0.625rem 0;
+  color: inherit;
+  text-decoration: none;
+}
+
+.own-transcripts a:hover span {
+  text-decoration: underline;
+}
+
+.own-transcripts time {
+  color: var(--text-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.account {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1rem;
+  width: 100%;
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+
+.account > p:first-child {
+  flex: 1 1 16rem;
 }
 
 /* Top bar */
@@ -160,7 +234,8 @@ button {
   border-radius: 50%;
 }
 
-.status[data-status='online']::before {
+.status[data-status='saved']::before,
+.status[data-status='viewing']::before {
   border-color: var(--good);
   background: var(--good);
 }
@@ -213,6 +288,48 @@ button {
   border-radius: var(--radius);
   background: transparent;
   font-size: 1rem;
+}
+
+.share-menu {
+  position: fixed;
+  inset: 3.75rem 1.25rem auto auto;
+  width: min(18rem, calc(100vw - 2.5rem));
+  padding: 1rem;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: inherit;
+  font-size: 0.875rem;
+}
+
+/* Newer browsers can place it right under its button, wherever that is. */
+@supports (position-area: block-end span-inline-start) {
+  .share-menu {
+    inset: auto;
+    margin: 0.5rem 0;
+    position-area: block-end span-inline-start;
+  }
+}
+
+.share-menu:popover-open {
+  display: grid;
+  gap: 0.625rem;
+}
+
+.share-menu label {
+  font-weight: 600;
+}
+
+.share-menu select {
+  min-height: 2.5rem;
+  padding: 0 0.5rem;
+  border: 1px solid var(--control-line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.share-menu .button {
+  justify-content: center;
 }
 
 .locale-switch {

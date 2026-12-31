@@ -1,84 +1,102 @@
 'use client'
 
+import type { SyncState } from '@minutely/sync-client'
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
-import { openSession, useSyncState, useTitle, type Session } from '../lib/session'
+import type { ReactNode } from 'react'
+import { useHasContent, useSession, useSyncState, useTitle, type Session } from '../lib/session'
+import { useAccount } from './AccountContext'
 import { ConnectionNotice, ConnectionStatus } from './ConnectionStatus'
 import { useMessages } from './LocaleContext'
 import { LocaleSwitch } from './LocaleSwitch'
 import { NameField, Participants } from './Participants'
+import { ShareMenu } from './ShareMenu'
 import { TranscriptEditor } from './TranscriptEditor'
 
-export function TranscriptPage({ id, syncUrl }: { id: string; syncUrl: string }) {
-  const [session, setSession] = useState<Session | null>(null)
-
-  useEffect(() => {
-    const opened = openSession(syncUrl, id)
-    // The connection exists only in the browser, so it cannot be part of the first render.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    setSession(opened)
-    return () => opened.close()
-  }, [id, syncUrl])
-
-  return session ? <OpenTranscript session={session} /> : <LoadingTranscript />
+export function TranscriptPage({ id }: { id: string }) {
+  const { config, account } = useAccount()
+  const { session, isDiscarded } = useSession(config.syncUrl, id, account)
+  if (!session) {
+    return (
+      <Frame sync={null} isDiscarded={isDiscarded}>
+        <Skeleton />
+      </Frame>
+    )
+  }
+  return <OpenTranscript id={id} session={session} isDiscarded={isDiscarded} />
 }
 
-function OpenTranscript({ session }: { session: Session }) {
+function OpenTranscript({ id, session, isDiscarded }: { id: string; session: Session; isDiscarded: boolean }) {
   const t = useMessages()
   const sync = useSyncState(session)
   const title = useTitle(session)
-  if (!sync.loaded) return <LoadingTranscript sync={sync} />
+  const hasContent = useHasContent(session)
+  const { access, status } = sync
 
+  if (!hasContent) {
+    return (
+      <Frame sync={sync} isDiscarded={isDiscarded}>
+        {status !== 'refused' && <Skeleton />}
+      </Frame>
+    )
+  }
+  // A copy from this browser shows at once, but only the server knows if we may still edit it.
+  const isEditable = access !== null && access.role !== 'view' && status !== 'refused'
   return (
-    <>
-      <header className="top-bar">
-        <HomeLink />
-        <ConnectionStatus status={sync.status} />
-        <div className="top-bar-end">
+    <Frame
+      sync={sync}
+      isDiscarded={isDiscarded}
+      controls={
+        <>
           <Participants session={session} />
           <NameField session={session} />
-          <LocaleSwitch />
-        </div>
-      </header>
-      <ConnectionNotice {...sync} />
-      <main className="page">
-        <h1 lang="ja">{title ?? t.untitled}</h1>
-        <TranscriptEditor session={session} editable={sync.status !== 'refused'} />
-      </main>
-    </>
+          {access?.role === 'owner' && <ShareMenu id={id} linkRole={access.linkRole} />}
+        </>
+      }
+    >
+      <h1 lang="ja">{title ?? t.untitled}</h1>
+      <TranscriptEditor session={session} editable={isEditable} />
+    </Frame>
   )
 }
 
-function LoadingTranscript({ sync }: { sync?: ReturnType<typeof useSyncState> }) {
+interface FrameProps {
+  sync: SyncState | null
+  isDiscarded: boolean
+  controls?: ReactNode
+  children: ReactNode
+}
+
+function Frame({ sync, isDiscarded, controls, children }: FrameProps) {
   const t = useMessages()
   return (
     <>
       <header className="top-bar">
-        <HomeLink />
-        <ConnectionStatus status={sync?.status ?? 'connecting'} />
+        <Link href="/" className="wordmark" aria-label={t.home}>
+          Minutely
+        </Link>
+        <ConnectionStatus sync={sync} />
         <div className="top-bar-end">
+          {controls}
           <LocaleSwitch />
         </div>
       </header>
-      {sync && <ConnectionNotice {...sync} />}
-      <main className="page" aria-busy={sync?.status !== 'refused'}>
-        <p className="visually-hidden">{t.loading}</p>
-        <div className="skeleton" aria-hidden>
-          <span />
-          <span />
-          <span />
-          <span />
-        </div>
-      </main>
+      <ConnectionNotice sync={sync} isDiscarded={isDiscarded} />
+      <main className="page">{children}</main>
     </>
   )
 }
 
-function HomeLink() {
+function Skeleton() {
   const t = useMessages()
   return (
-    <Link href="/" className="wordmark" aria-label={t.home}>
-      Minutely
-    </Link>
+    <div aria-busy>
+      <p className="visually-hidden">{t.loading}</p>
+      <div className="skeleton" aria-hidden>
+        <span />
+        <span />
+        <span />
+        <span />
+      </div>
+    </div>
   )
 }

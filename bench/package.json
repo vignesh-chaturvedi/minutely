@@ -4,11 +4,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "load": "node load.ts"
+    "load": "node load.ts",
+    "storage": "node storage.ts",
+    "writes": "node writes.ts"
   },
   "dependencies": {
+    "@minutely/sync": "workspace:*",
     "@minutely/sync-client": "workspace:*",
     "@minutely/transcript": "workspace:*",
+    "firebase-admin": "14.7.0",
     "yjs": "13.6.33"
   }
 }

@@ -1,6 +1,6 @@
 {
   "$schema": "https://raw.githubusercontent.com/firebase/firebase-tools/master/schema/firebase-config.json",
-  "firestore": { "rules": "firebase/firestore.rules" },
+  "firestore": { "rules": "firebase/firestore.rules", "indexes": "firebase/firestore.indexes.json" },
   "storage": { "rules": "firebase/storage.rules" },
   "emulators": {
     "auth": { "port": 9099 },
