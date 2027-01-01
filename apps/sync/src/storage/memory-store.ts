@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto'
-import type { LinkRole } from '@minutely/protocol'
+import type { LinkRole, RecordingStatus, TranscriptSummary } from '@minutely/protocol'
 import type {
   DocumentLog,
   NewTranscript,
   OpenedTranscript,
+  Recording,
+  TranscriptDetails,
   TranscriptStore,
-  TranscriptSummary,
 } from './store.ts'
 
 interface Saved extends NewTranscript {
@@ -37,7 +38,12 @@ export class MemoryStore implements TranscriptStore {
   async listOwned(uid: string): Promise<TranscriptSummary[]> {
     return [...this.#transcripts]
       .filter(([, { ownerUid }]) => ownerUid === uid)
-      .map(([id, { title, createdAt }]) => ({ id, title, createdAt }))
+      .map(([id, { title, createdAt, recording }]) => ({
+        id,
+        title,
+        createdAt,
+        recording: recording ? { status: recording.status, durationMs: recording.durationMs } : null,
+      }))
       .reverse()
   }
 
@@ -47,6 +53,20 @@ export class MemoryStore implements TranscriptStore {
     if (saved.ownerUid !== uid) return 'not-owner'
     saved.linkRole = linkRole
     return 'done'
+  }
+
+  async details(id: string): Promise<TranscriptDetails | null> {
+    const saved = this.#transcripts.get(id)
+    if (!saved) return null
+    const { title, ownerUid, linkRole, recording } = saved
+    return { title, sharing: { ownerUid, linkRole }, recording: recording ?? null }
+  }
+
+  async updateRecording(id: string, expected: RecordingStatus, changes: Partial<Recording>): Promise<boolean> {
+    const saved = this.#transcripts.get(id)
+    if (saved?.recording?.status !== expected) return false
+    saved.recording = { ...saved.recording, ...changes }
+    return true
   }
 
   async open(id: string): Promise<OpenedTranscript | null> {

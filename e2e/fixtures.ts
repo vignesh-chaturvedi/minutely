@@ -1,5 +1,5 @@
 import { test as base, expect, type BrowserContext, type Locator, type Page } from '@playwright/test'
-import { createSample, guestToken } from '../apps/sync/src/testing.ts'
+import { createFromRecording, createSample, guestToken } from '../apps/sync/src/testing.ts'
 
 /** On a Mac, Home and End scroll the page before they move the caret. */
 const isMac = process.platform === 'darwin'
@@ -23,6 +23,8 @@ export interface Person {
 interface Fixtures {
   /** A new copy of the sample, which everyone with the link may edit. */
   room: string
+  /** A new transcript with a recording, which everyone with the link may edit. */
+  recordedRoom: string
   /** A new browser profile that knows its owner's name. */
   profile(name: string): Promise<BrowserContext>
   /** Opens a transcript as another person, in a new profile unless one is given. */
@@ -75,6 +77,9 @@ async function pluggable(page: Page): Promise<Person['setOnline']> {
  */
 export const test = base.extend<Fixtures>({
   room: async ({}, provide) => provide(await createSample(process.env.E2E_SYNC_SERVER!, await guestToken())),
+
+  recordedRoom: async ({}, provide) =>
+    provide(await createFromRecording(process.env.E2E_SYNC_SERVER!, await guestToken())),
 
   profile: async ({ browser }, provide) => {
     const errors: string[] = []

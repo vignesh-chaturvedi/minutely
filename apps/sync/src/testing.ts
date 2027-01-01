@@ -1,6 +1,6 @@
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { encodeMessage } from '@minutely/protocol'
+import { encodeMessage, type UploadResponse } from '@minutely/protocol'
 import { WebSocket } from 'ws'
 import * as Y from 'yjs'
 import type { Identity } from './identity.ts'
@@ -68,4 +68,43 @@ export async function createSample(server: string, token: string): Promise<strin
   })
   if (!response.ok) throw new Error(`the server refused to create a transcript: ${response.status}`)
   return ((await response.json()) as { id: string }).id
+}
+
+/** A WAV file with a quiet tone. Long enough by default for the recording that the fixture answers with. */
+export function toneRecording(seconds = 63): Buffer {
+  const rate = 8_000
+  const samples = Buffer.alloc(rate * seconds)
+  for (let index = 0; index < samples.length; index += 1) {
+    samples[index] = 128 + Math.round(8 * Math.sin((2 * Math.PI * 440 * index) / rate))
+  }
+  const header = Buffer.alloc(44)
+  header.write('RIFF', 0)
+  header.writeUInt32LE(36 + samples.length, 4)
+  header.write('WAVEfmt ', 8)
+  header.writeUInt32LE(16, 16)
+  header.writeUInt16LE(1, 20) // PCM
+  header.writeUInt16LE(1, 22) // one channel
+  header.writeUInt32LE(rate, 24)
+  header.writeUInt32LE(rate, 28)
+  header.writeUInt16LE(1, 32)
+  header.writeUInt16LE(8, 34) // bits per sample
+  header.write('data', 36)
+  header.writeUInt32LE(samples.length, 40)
+  return Buffer.concat([header, samples])
+}
+
+/** Uploads a recording to a running server, and returns the id of its transcript. */
+export async function createFromRecording(server: string, token: string, audio = toneRecording()): Promise<string> {
+  const post = async <T>(path: string, body: object) => {
+    const response = await fetch(server + path, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${token}` },
+      body: JSON.stringify(body),
+    })
+    if (!response.ok) throw new Error(`${path} answered ${response.status}`)
+    return (await response.json()) as T
+  }
+  const { upload, url } = await post<UploadResponse>('/uploads', { contentType: 'audio/wav', bytes: audio.length })
+  await fetch(url, { method: 'PUT', body: new Uint8Array(audio) })
+  return (await post<{ id: string }>('/recordings', { upload, title: '録音した会議' })).id
 }

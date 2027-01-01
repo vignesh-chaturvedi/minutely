@@ -78,6 +78,15 @@ export class RoomPool {
     this.#expireIfEmpty(entry)
   }
 
+  /** Adds something to a transcript, and waits until that is saved. Returns false if it does not exist. */
+  async add(id: string, update: Uint8Array): Promise<boolean> {
+    const entry = await this.open(id)
+    if (!entry) return false
+    Y.applyUpdate(entry.room.doc, update)
+    await new Promise<void>((resolve) => entry.saves.whenSaved({}, resolve))
+    return true
+  }
+
   /** The room, if it is in memory already. */
   async peek(id: string): Promise<OpenRoom | null> {
     return (await this.#rooms.get(id)?.catch(() => null)) ?? null

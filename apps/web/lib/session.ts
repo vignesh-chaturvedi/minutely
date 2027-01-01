@@ -21,7 +21,7 @@ const COPY_TIMEOUT_MS = 2_000
 export interface Session {
   doc: Y.Doc
   provider: SyncProvider
-  /** Whether there is something to show, from this browser or from the server. */
+  /** Whether there is text to show. The text of a new recording arrives later. */
   hasContent(): boolean
   subscribe(listener: () => void): () => void
   /** Whether there are edits from this tab that the server has not confirmed. */
@@ -51,11 +51,14 @@ export function openSession({ syncUrl, room, account, keepCopy }: SessionOptions
   const copy = keepCopy ? new IndexeddbPersistence(`minutely/${account.uid}/${room}`, doc) : null
   const listeners = new Set<() => void>()
   let isClosed = false
-  let hasCopy = false
+  let hasContent = false
   let isEdited = false
 
   doc.on('update', (_update: Uint8Array, origin: unknown) => {
     if (origin !== provider && origin !== copy) isEdited = true
+    if (hasContent || doc.getXmlFragment(TRANSCRIPT_FIELD).length === 0) return
+    hasContent = true
+    for (const listener of listeners) listener()
   })
   provider.subscribe(() => {
     const { saved, access, closeCode } = provider.getState()
@@ -67,23 +70,16 @@ export function openSession({ syncUrl, room, account, keepCopy }: SessionOptions
   // The copy comes first. The server then only sends what is new since the last visit.
   const timeout = new Promise((resolve) => setTimeout(resolve, COPY_TIMEOUT_MS))
   void Promise.race([copy?.whenSynced, timeout]).then(() => {
-    if (isClosed) return
-    hasCopy = doc.getXmlFragment(TRANSCRIPT_FIELD).length > 0
-    provider.connect()
-    for (const listener of listeners) listener()
+    if (!isClosed) provider.connect()
   })
 
   return {
     doc,
     provider,
-    hasContent: () => hasCopy || provider.getState().loaded,
+    hasContent: () => hasContent,
     subscribe(listener) {
       listeners.add(listener)
-      const stop = provider.subscribe(listener)
-      return () => {
-        listeners.delete(listener)
-        stop()
-      }
+      return () => listeners.delete(listener)
     },
     hasUnsavedEdits: () => isEdited,
     close() {

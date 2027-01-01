@@ -85,6 +85,23 @@ export function shareEmptyBlocks(doc: Y.Doc): void {
   })
 }
 
+export const MAX_SPEAKER_NAME_LENGTH = 30
+
+/** Changes the name of a speaker everywhere. An empty name changes nothing. */
+export function renameSpeaker(doc: Y.Doc, id: string, name: string): void {
+  const trimmed = name.trim().slice(0, MAX_SPEAKER_NAME_LENGTH)
+  const speakers = doc.getMap<Speaker>(SPEAKERS_FIELD)
+  if (trimmed && speakers.get(id)?.name !== trimmed) speakers.set(id, { name: trimmed })
+}
+
+/** Adds a speaker and returns their id. */
+export function addSpeaker(doc: Y.Doc, name: string): string {
+  // Two people can add one at the same time, so a number would not do.
+  const id = `speaker-${crypto.randomUUID()}`
+  renameSpeaker(doc, id, name)
+  return id
+}
+
 /** Formats a position in the recording, such as 0:07, 12:30 or 1:02:03. */
 export function formatTime(ms: number): string {
   const total = Math.floor(ms / 1000)

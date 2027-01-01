@@ -3,7 +3,7 @@
  * and with it. The scenarios use the same random numbers both times. A run is correct when
  * both people end up with exactly the right text, and no conversion was interrupted.
  */
-import { spawnSync } from 'node:child_process'
+import { runBrowserTests } from './browser-tests.ts'
 import { percentile, round, saveResult } from './results.ts'
 
 const RUNS = 20
@@ -11,28 +11,12 @@ const GOAL_P95_MS = 100
 /** Tagged @scenario in that file. */
 const SCENARIOS = 12
 
-interface Suite {
-  suites?: Suite[]
-  specs: {
-    title: string
-    tests: { results: { status: string }[]; annotations: { type: string; description?: string }[] }[]
-  }[]
-}
-
-const specsOf = (suite: Suite): Suite['specs'] => [...suite.specs, ...(suite.suites ?? []).flatMap(specsOf)]
-
 function run(gate: 'off' | 'on') {
-  const args = ['exec', 'playwright', 'test', 'composition', '--grep', '@scenario', '--trace', 'off']
-  const { stdout } = spawnSync('pnpm', [...args, '--repeat-each', String(RUNS), '--reporter', 'json'], {
-    cwd: new URL('..', import.meta.url),
-    env: { ...process.env, COMPOSITION_GATE: gate },
-    encoding: 'utf8',
-    maxBuffer: 1024 ** 3,
-  })
-  const report = JSON.parse(stdout.slice(stdout.indexOf('\n{') + 1)) as { suites: Suite[] }
+  const args = ['composition', '--grep', '@scenario', '--repeat-each', String(RUNS)]
+  const specs = runBrowserTests(args, { COMPOSITION_GATE: gate })
   const correct: Record<string, number> = {}
   const delays: number[] = []
-  for (const { title, tests } of report.suites.flatMap(specsOf)) {
+  for (const { title, tests } of specs) {
     correct[title] ??= 0
     for (const { results, annotations } of tests) {
       if (results.at(-1)?.status === 'passed') correct[title] += 1

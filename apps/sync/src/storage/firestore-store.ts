@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { LinkRole } from '@minutely/protocol'
+import type { LinkRole, RecordingStatus, TranscriptSummary } from '@minutely/protocol'
 import {
   FieldPath,
   GrpcStatus,
@@ -13,13 +13,14 @@ import {
   type DocumentLog,
   type NewTranscript,
   type OpenedTranscript,
+  type Recording,
   type Sharing,
+  type TranscriptDetails,
   type TranscriptStore,
-  type TranscriptSummary,
 } from './store.ts'
 
 /*
- * transcripts/{id}                 title, ownerUid, linkRole, createdAt, snapshot
+ * transcripts/{id}                 title, ownerUid, linkRole, createdAt, snapshot, recording
  * transcripts/{id}/updates/{n}     data, createdAt      one saved change
  * transcripts/{id}/snapshots/{s}   data, createdAt      one piece of a snapshot
  */
@@ -36,6 +37,8 @@ interface TranscriptDocument extends Sharing {
   title: string
   createdAt: Timestamp
   snapshot: SnapshotInfo | null
+  /** Missing if the transcript was not made from a recording. */
+  recording?: Recording
 }
 
 interface Blob {
@@ -64,9 +67,16 @@ export class FirestoreStore implements TranscriptStore {
     return this.#firestore.collection('transcripts')
   }
 
-  async create({ title, ownerUid, linkRole, document }: NewTranscript): Promise<string> {
+  async create({ title, ownerUid, linkRole, document, recording }: NewTranscript): Promise<string> {
     const transcript = this.#transcripts.doc()
-    const fields: TranscriptDocument = { title, ownerUid, linkRole, createdAt: Timestamp.now(), snapshot: null }
+    const fields: TranscriptDocument = {
+      title,
+      ownerUid,
+      linkRole,
+      createdAt: Timestamp.now(),
+      snapshot: null,
+      ...(recording && { recording }),
+    }
     // Both or neither, so there is never a transcript without its text.
     const batch = this.#firestore.batch()
     batch.create(transcript, fields)
@@ -80,11 +90,16 @@ export class FirestoreStore implements TranscriptStore {
       .where('ownerUid', '==', uid)
       .orderBy('createdAt', 'desc')
       .limit(LIST_LIMIT)
-      .select('title', 'createdAt')
+      .select('title', 'createdAt', 'recording')
       .get()
     return docs.map((doc) => {
-      const { title, createdAt } = doc.data() as TranscriptDocument
-      return { id: doc.id, title, createdAt: createdAt.toDate().toISOString() }
+      const { title, createdAt, recording } = doc.data() as TranscriptDocument
+      return {
+        id: doc.id,
+        title,
+        createdAt: createdAt.toDate().toISOString(),
+        recording: recording ? { status: recording.status, durationMs: recording.durationMs } : null,
+      }
     })
   }
 
@@ -96,6 +111,23 @@ export class FirestoreStore implements TranscriptStore {
       if (transcript.get('ownerUid') !== uid) return 'not-owner'
       transaction.update(ref, { linkRole })
       return 'done'
+    })
+  }
+
+  async details(id: string): Promise<TranscriptDetails | null> {
+    const transcript = await this.#transcripts.doc(id).get()
+    if (!transcript.exists) return null
+    const { title, ownerUid, linkRole, recording } = transcript.data() as TranscriptDocument
+    return { title, sharing: { ownerUid, linkRole }, recording: recording ?? null }
+  }
+
+  updateRecording(id: string, expected: RecordingStatus, changes: Partial<Recording>): Promise<boolean> {
+    const ref = this.#transcripts.doc(id)
+    return this.#firestore.runTransaction(async (transaction) => {
+      const { recording } = ((await transaction.get(ref)).data() ?? {}) as Partial<TranscriptDocument>
+      if (recording?.status !== expected) return false
+      transaction.update(ref, { recording: { ...recording, ...changes } })
+      return true
     })
   }
 

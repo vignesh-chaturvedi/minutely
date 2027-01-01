@@ -5,9 +5,17 @@ import { WebSocketServer, type WebSocket } from 'ws'
 import { createApi, type ApiOptions } from './api.ts'
 import { accessFor, PoolFullError, RoomPool, type OpenRoom } from './room-pool.ts'
 import type { Peer } from './room.ts'
+import type { Files } from './storage/files.ts'
 import type { SaveQueueOptions } from './storage/save-queue.ts'
+import type { Transcriber } from './transcription/transcriber.ts'
+import { Transcriptions, type TranscriptionsOptions } from './transcription/transcriptions.ts'
 
 export interface SyncServerOptions extends Pick<ApiOptions, 'store' | 'identity' | 'template'> {
+  /** Without these, recordings cannot be added. */
+  recordings?: {
+    files: Files
+    transcriber: Transcriber
+  } & Pick<TranscriptionsOptions, 'pollMs' | 'retryDelaysMs' | 'timeoutMs'>
   saving?: SaveQueueOptions
   pingIntervalMs?: number
   /** How long a new connection may take to say who it is. */
@@ -33,6 +41,7 @@ export function createSyncServer({
   store,
   identity,
   template,
+  recordings,
   saving,
   pingIntervalMs = 30_000,
   signInTimeoutMs = 10_000,
@@ -43,6 +52,8 @@ export function createSyncServer({
 }: SyncServerOptions): SyncServer {
   const pool = new RoomPool({ store, saving, maxRooms, emptyRoomTtlMs })
   const alive = new WeakSet<WebSocket>()
+  const transcriptions =
+    recordings && new Transcriptions({ store, publish: (id, document) => pool.add(id, document), ...recordings })
 
   function accept(socket: WebSocket, roomId: string, schemaVersion: number): void {
     socket.on('error', () => socket.terminate())
@@ -142,7 +153,14 @@ export function createSyncServer({
     }
   }
 
-  const http = createServer(createApi({ store, identity, template, onLinkRoleChange }))
+  const api = createApi({
+    store,
+    identity,
+    template,
+    onLinkRoleChange,
+    recordings: recordings && transcriptions ? { ...recordings, transcriptions } : null,
+  })
+  const http = createServer(api)
   const sockets = new WebSocketServer({ noServer: true, maxPayload: maxMessageBytes })
 
   http.on('upgrade', (request, socket, head) => {
@@ -185,6 +203,7 @@ export function createSyncServer({
       http.closeIdleConnections()
       await closed
       clearTimeout(giveUp)
+      await transcriptions?.close()
       await pool.close()
     },
   }

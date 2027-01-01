@@ -80,8 +80,36 @@ function onCommit(handle: (commit: Commit, index: number) => Promise<unknown>): 
   })
 }
 
+test('a recording changes only from the expected status', async () => {
+  expect(await store.details(id)).toEqual({ title: '定例会議', sharing: { ownerUid: owner, linkRole: 'edit' }, recording: null })
+  expect(await store.updateRecording(id, 'transcribing', { status: 'ready' })).toBe(false)
+
+  const recording = {
+    status: 'transcribing',
+    audioPath: 'audio/someone/file',
+    timingPath: null,
+    durationMs: null,
+    startedAt: 1,
+    jobId: null,
+    problem: null,
+  } as const
+  const document = Y.encodeStateAsUpdate(new Y.Doc())
+  const recorded = await store.create({ title: '録音', ownerUid: owner, linkRole: 'edit', document, recording })
+  // Two servers finish at the same moment, and only one of them wins.
+  const results = await Promise.all([
+    store.updateRecording(recorded, 'transcribing', { status: 'ready', durationMs: 5 }),
+    store.updateRecording(recorded, 'transcribing', { status: 'failed', problem: 'service' }),
+  ])
+  expect(results.filter(Boolean)).toHaveLength(1)
+  const { recording: saved } = (await store.details(recorded))!
+  expect(saved).toMatchObject({ audioPath: 'audio/someone/file', jobId: null })
+  expect(saved!.status).toBe(results[0] ? 'ready' : 'failed')
+  expect((await store.listOwned(owner))[0]).toMatchObject({ id: recorded, recording: { status: saved!.status } })
+  expect(await store.details('nothing-here')).toBeNull()
+})
+
 test('a transcript belongs to its owner, who can change the link', async () => {
-  expect(await store.listOwned(owner)).toEqual([{ id, title: '定例会議', createdAt: expect.any(String) }])
+  expect(await store.listOwned(owner)).toEqual([{ id, title: '定例会議', createdAt: expect.any(String), recording: null }])
   expect(await store.setLinkRole(id, 'tanaka', 'none')).toBe('not-owner')
   expect(await store.setLinkRole(id, owner, 'view')).toBe('done')
   expect((await store.open(id))?.sharing).toEqual({ ownerUid: owner, linkRole: 'view' })

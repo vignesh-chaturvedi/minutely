@@ -22,3 +22,6 @@ test-results/
 .emulator-data/
 # Left behind when stopping them is interrupted
 firebase-export-*/
+
+# Test recordings, which may not be shared, and what the transcription services made of them
+.accuracy/

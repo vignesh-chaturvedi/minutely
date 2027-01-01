@@ -1,4 +1,4 @@
-import type { LinkRole } from '@minutely/protocol'
+import type { LinkRole, RecordingProblem, RecordingStatus, TranscriptSummary } from '@minutely/protocol'
 
 /** Who owns a transcript, and what its link allows. */
 export interface Sharing {
@@ -6,16 +6,32 @@ export interface Sharing {
   linkRole: LinkRole
 }
 
+/** The recording that a transcript was made from. */
+export interface Recording {
+  status: RecordingStatus
+  /** Where the audio and the times of its words are in {@link Files}. */
+  audioPath: string
+  timingPath: string | null
+  durationMs: number | null
+  /** When the transcription started, in milliseconds since 1970. */
+  startedAt: number
+  /** What the transcription service calls this job, so that any server can ask for its result. */
+  jobId: string | null
+  /** Why it failed. */
+  problem: RecordingProblem | null
+}
+
 export interface NewTranscript extends Sharing {
   title: string
   /** The document as one Yjs update. */
   document: Uint8Array
+  recording?: Recording
 }
 
-export interface TranscriptSummary {
-  id: string
+export interface TranscriptDetails {
   title: string
-  createdAt: string
+  sharing: Sharing
+  recording: Recording | null
 }
 
 /** Where transcripts are kept. */
@@ -26,6 +42,13 @@ export interface TranscriptStore {
   listOwned(uid: string): Promise<TranscriptSummary[]>
   /** Changes what the link allows. Only the owner may. */
   setLinkRole(id: string, uid: string, linkRole: LinkRole): Promise<'done' | 'not-owner' | 'not-found'>
+  /** Reads everything but the text. Returns null if there is no transcript with this id. */
+  details(id: string): Promise<TranscriptDetails | null>
+  /**
+   * Changes the recording of a transcript, if its status is still the expected one.
+   * Returns whether it did, so that two servers never both act on the same change.
+   */
+  updateRecording(id: string, expected: RecordingStatus, changes: Partial<Recording>): Promise<boolean>
   /** Reads a transcript, or returns null if there is none with this id. */
   open(id: string): Promise<OpenedTranscript | null>
 }

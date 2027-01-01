@@ -40,3 +40,13 @@ export function isFinalClose(code: number): boolean {
 
 export { isLinkRole, isRole, LINK_ROLES, type Access, type LinkRole, type Role } from './access.ts'
 export { decodeMessage, encodeMessage, type Message } from './messages.ts'
+export {
+  MAX_RECORDING_BYTES,
+  MAX_TITLE_LENGTH,
+  type RecordingInfo,
+  type RecordingProblem,
+  type RecordingResponse,
+  type RecordingStatus,
+  type TranscriptSummary,
+  type UploadResponse,
+} from './recordings.ts'

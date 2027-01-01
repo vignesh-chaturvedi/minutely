@@ -32,7 +32,7 @@ export default defineConfig({
     },
     {
       command: 'pnpm --filter @minutely/sync start',
-      env: { PORT: String(syncPort), FIREBASE_PROJECT_ID },
+      env: { PORT: String(syncPort), FIREBASE_PROJECT_ID, TRANSCRIBER: 'fixture' },
       url: `http://localhost:${syncPort}/healthz`,
     },
   ],

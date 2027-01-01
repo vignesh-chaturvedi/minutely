@@ -43,6 +43,7 @@ test('the owner decides what the link allows, and it applies at once', async ({ 
   await share('アクセスできない')
   await expect(guest.page.getByText('この会議録を開く権限がありません。')).toBeVisible()
   await expect(owner.status).toHaveText('保存済み')
+  // The page does not ask for the recording either, which would log an error.
   await guest.page.reload()
   await expect(guest.page.getByText('この会議録を開く権限がありません。')).toBeVisible()
   await expect(guest.transcript).toHaveCount(0)

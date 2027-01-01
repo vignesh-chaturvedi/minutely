@@ -1,13 +1,16 @@
 'use client'
 
+import type { TranscriptSummary } from '@minutely/protocol'
+import { formatTime } from '@minutely/transcript/document'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useState } from 'react'
-import { createTranscript, listTranscripts, type TranscriptSummary } from '../lib/api'
+import { createTranscript, listTranscripts } from '../lib/api'
 import { useAccount } from './AccountContext'
 import { AccountControls } from './AccountControls'
 import { useLocale, useMessages } from './LocaleContext'
 import { LocaleSwitch } from './LocaleSwitch'
+import { UploadRecording } from './UploadRecording'
 
 export function Home() {
   const t = useMessages()
@@ -29,7 +32,8 @@ export function Home() {
     <main className="home">
       <h1>Minutely</h1>
       <p className="tagline">{t.tagline}</p>
-      <button type="button" className="button" disabled={!account || state === 'busy'} onClick={create}>
+      <UploadRecording />
+      <button type="button" className="button button-quiet" disabled={!account || state === 'busy'} onClick={create}>
         {t.createSample}
       </button>
       {state === 'failed' && <p role="alert">{t.createFailed}</p>}
@@ -67,10 +71,15 @@ function OwnTranscripts() {
     <section className="own-transcripts" aria-labelledby="own-transcripts">
       <h2 id="own-transcripts">{t.yourTranscripts}</h2>
       <ul>
-        {transcripts.map(({ id, title, createdAt }) => (
+        {transcripts.map(({ id, title, createdAt, recording }) => (
           <li key={id}>
             <Link href={`/t/${id}`}>
               <span lang="ja">{title}</span>
+              {recording && (
+                <small>
+                  {recording.durationMs === null ? t.recordingStatus[recording.status] : formatTime(recording.durationMs)}
+                </small>
+              )}
               <time dateTime={createdAt}>{date.format(new Date(createdAt))}</time>
             </Link>
           </li>
