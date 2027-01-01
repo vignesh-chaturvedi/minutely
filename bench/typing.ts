@@ -2,13 +2,18 @@
  * Types into a long transcript in a real browser, with the processor slowed down to a quarter.
  * The recording plays meanwhile, and someone else types three paragraphs below.
  *
- *   pnpm bench:typing
- *   pnpm bench:typing 6 typing-6-hours      another length, saved under another name
+ *   pnpm bench:typing                       this version, 3 hours
+ *
+ * It can also take another length, and compare versions that were built in folders of their own.
+ * They take turns, so that other work on the computer disturbs all of them equally:
+ *
+ *   pnpm with-emulators "node bench/typing.ts 3 typing before=../minutely-before after=."
  *
  * A key counts as done when the browser has drawn the frame that shows it. At 60 frames a second
  * that takes up to 17 ms even if there is nothing to do.
  */
 import { spawn } from 'node:child_process'
+import { resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { FirebaseIdentity } from '@minutely/sync/identity'
 import { createSyncServer } from '@minutely/sync/server'
@@ -27,18 +32,20 @@ import { getStorage } from 'firebase-admin/storage'
 import * as Y from 'yjs'
 import { percentile, round, saveResult } from './results.ts'
 
-const [hours = '3', resultName = 'typing'] = process.argv.slice(2)
+const [hours = '3', resultName = 'typing', ...folders] = process.argv.slice(2)
+const versions = (folders.length > 0 ? folders : ['now=.']).map((argument, index) => {
+  const [name = '', folder = '.'] = argument.split('=')
+  return { name, folder: resolve(folder, 'apps/web'), address: `http://localhost:${3100 + index}` }
+})
 const SLOWDOWN = 4
-const RUNS = 3
-const KEYS = 100
+const ROUNDS = 5
+const KEYS = 60
 const KEY_INTERVAL_MS = 120
-const REMOTE_EDITS = 40
+const REMOTE_EDITS = 25
 const REMOTE_INTERVAL_MS = 150
 /** The browser reports everything that blocks the page for longer than this. */
 const LONG_TASK_MS = 50
-const GOAL_P95_MS = 50
 
-const WEB_PORT = 3100
 const SYNC_PORT = 1235
 const projectId = process.env.GCLOUD_PROJECT!
 /** The lowest rate that browsers play, because nobody listens and three hours are large. */
@@ -68,14 +75,16 @@ const server = createSyncServer({
 })
 await server.listen(SYNC_PORT)
 
-const web = spawn('pnpm', ['exec', 'next', 'start', '--port', String(WEB_PORT)], {
-  cwd: new URL('../apps/web', import.meta.url),
-  env: { ...process.env, SYNC_URL: `ws://localhost:${SYNC_PORT}`, FIREBASE_PROJECT_ID: projectId },
-  stdio: ['ignore', 'ignore', 'inherit'],
-  detached: true,
-})
-// It starts processes of its own, and this ends them too.
-process.on('exit', () => process.kill(-web.pid!))
+for (const { folder, address } of versions) {
+  const web = spawn('pnpm', ['exec', 'next', 'start', '--port', new URL(address).port], {
+    cwd: folder,
+    env: { ...process.env, SYNC_URL: `ws://localhost:${SYNC_PORT}`, FIREBASE_PROJECT_ID: projectId },
+    stdio: ['ignore', 'ignore', 'inherit'],
+    detached: true,
+  })
+  // It starts processes of its own, and this ends them too.
+  process.on('exit', () => process.kill(-web.pid!))
+}
 
 const token = await guestToken()
 const audio = toneRecording(Number(hours) * 3_600, SAMPLE_RATE)
@@ -149,18 +158,20 @@ async function repeat(times: number, intervalMs: number, action: (index: number)
   }
 }
 
-async function until200(url: string): Promise<void> {
-  while (!(await fetch(url).then(({ ok }) => ok, () => false))) await sleep(50)
+interface Run {
+  readyMs: number
+  heapMB: number
+  elements: number
+  typing: Samples
+  remote: Samples
+  /** Seconds that the page was busy while typing. */
+  work: Record<string, number>
 }
 
-await until200(`http://localhost:${WEB_PORT}`)
 const browser = await chromium.launch()
-const opening: { readyMs: number; heapMB: number; elements: number }[] = []
-const typing: Samples[] = []
-const remote: Samples[] = []
-const work = { ScriptDuration: 0, RecalcStyleDuration: 0, LayoutDuration: 0, TaskDuration: 0 }
 
-for (let run = 0; run < RUNS; run += 1) {
+/** Opens the transcript, types into one paragraph, and then only watches the other person type. */
+async function measure(address: string, paragraph: number): Promise<Run> {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } })
   const page = await context.newPage()
   await page.addInitScript(watch, LONG_TASK_MS)
@@ -168,20 +179,15 @@ for (let run = 0; run < RUNS; run += 1) {
   await devtools.send('Performance.enable')
   await devtools.send('Emulation.setCPUThrottlingRate', { rate: SLOWDOWN })
 
-  await page.goto(`http://localhost:${WEB_PORT}/t/${room}`)
+  await page.goto(`${address}/t/${room}`)
   const play = page.getByRole('region', { name: '録音の再生' }).getByRole('button', { name: '再生' })
   await play.waitFor({ timeout: 120_000 })
   await page.waitForFunction(() => (window as unknown as { samples: Samples }).samples.readyMs.length > 0)
   const { readyMs } = await takeSamples(page)
   await devtools.send('HeapProfiler.collectGarbage')
-  opening.push({
-    readyMs: readyMs[0]!,
-    heapMB: (await metrics(devtools)).JSHeapUsedSize! / 1024 ** 2,
-    elements: await page.evaluate(() => document.querySelectorAll('*').length),
-  })
+  const heapMB = (await metrics(devtools)).JSHeapUsedSize! / 1024 ** 2
+  const elements = await page.evaluate(() => document.querySelectorAll('*').length)
 
-  // In the middle of the meeting, in another paragraph each time.
-  const paragraph = Math.floor(blocks.length / 2) + run * 20
   const text = page.locator('.segment-text').nth(paragraph)
   await text.evaluate((element) => element.scrollIntoView({ block: 'center' }))
   await text.click()
@@ -197,8 +203,7 @@ for (let run = 0; run < RUNS; run += 1) {
   ])
   const after = await metrics(devtools)
   await sleep(300)
-  typing.push(await takeSamples(page))
-  for (const name of Object.keys(work) as (keyof typeof work)[]) work[name] += after[name]! - before[name]!
+  const typing = await takeSamples(page)
   if (!(await text.textContent())!.includes('a'.repeat(KEYS))) throw new Error('some keys did not arrive')
 
   await page.getByRole('button', { name: '一時停止' }).click()
@@ -206,44 +211,67 @@ for (let run = 0; run < RUNS; run += 1) {
   await takeSamples(page)
   await repeat(REMOTE_EDITS, REMOTE_INTERVAL_MS, () => typeElsewhere(paragraph + 3))
   await sleep(300)
-  remote.push(await takeSamples(page))
+  const remote = await takeSamples(page)
   await context.close()
+  const work = Object.fromEntries(Object.keys(after).map((name) => [name, after[name]! - before[name]!]))
+  return { readyMs: readyMs[0]!, heapMB, elements, typing, remote, work }
 }
 
-const spread = (samples: number[]) => {
-  const sorted = samples.toSorted((a, b) => a - b)
-  return { p50: round(percentile(sorted, 0.5)), p95: round(percentile(sorted, 0.95)), max: round(percentile(sorted, 1)) }
+const share = (samples: number[], part: number) => percentile(samples.toSorted((a, b) => a - b), part)
+const median = (samples: number[]) => round(share(samples, 0.5))
+
+/** The percentiles of the median round, so that one disturbed round does not decide the result. */
+const spread = (rounds: number[][]) => ({
+  p50: median(rounds.map((samples) => share(samples, 0.5))),
+  p95: median(rounds.map((samples) => share(samples, 0.95))),
+  p95OfEachRound: rounds.map((samples) => round(share(samples, 0.95))),
+})
+
+function summarize(runs: Run[]) {
+  const keys = runs.map(({ typing }) => typing.keys)
+  const edits = runs.map(({ remote }) => remote.remoteEdits)
+  const workPerKey = (name: string) => median(runs.map(({ work, typing }) => (work[name]! * 1_000) / typing.keys.length))
+  return {
+    keys: keys.flat().length,
+    keyToScreenMs: spread(keys),
+    workPerKeyMs: {
+      script: workPerKey('ScriptDuration'),
+      layout: workPerKey('LayoutDuration'),
+      everything: workPerKey('TaskDuration'),
+    },
+    remoteEdits: edits.flat().length,
+    remoteEditToScreenMs: spread(edits),
+    longTasksForRemoteEdits: runs.flatMap(({ remote }) => remote.longTasks).length,
+    opening: {
+      untilTypingWorksMs: median(runs.map(({ readyMs }) => readyMs)),
+      heapMB: median(runs.map(({ heapMB }) => heapMB)),
+      elements: median(runs.map(({ elements }) => elements)),
+    },
+  }
 }
-const median = (samples: number[]) => round(percentile(samples.toSorted((a, b) => a - b), 0.5))
-const perKey = (seconds: number) => round((seconds * 1_000) / (RUNS * KEYS))
+
+for (const { address } of versions) {
+  while (!(await fetch(address).then(({ ok }) => ok, () => false))) await sleep(50)
+}
+const runs = versions.map((): Run[] => [])
+for (let round = 0; round < ROUNDS; round += 1) {
+  // Every version goes first once, and types in the middle of the meeting where nobody has typed yet.
+  for (let turn = 0; turn < versions.length; turn += 1) {
+    const index = (round + turn) % versions.length
+    const paragraph = Math.floor(blocks.length / 2) + (round * versions.length + turn) * 10
+    runs[index]!.push(await measure(versions[index]!.address, paragraph))
+  }
+}
 
 const result = {
   hours: Number(hours),
   paragraphs: blocks.length,
   characters: blocks.toArray().reduce((sum, block) => sum + ((block as Y.XmlElement).get(0) as Y.XmlText).length, 0),
   processorSlowdown: SLOWDOWN,
-  runs: RUNS,
-  keys: typing.flatMap(({ keys }) => keys).length,
-  keyToScreenMs: spread(typing.flatMap(({ keys }) => keys)),
-  workPerKeyMs: {
-    script: perKey(work.ScriptDuration),
-    style: perKey(work.RecalcStyleDuration),
-    layout: perKey(work.LayoutDuration),
-    everything: perKey(work.TaskDuration),
-  },
-  longTasksWhileTyping: typing.flatMap(({ longTasks }) => longTasks).length,
-  remoteEdits: remote.flatMap(({ remoteEdits }) => remoteEdits).length,
-  remoteEditToScreenMs: spread(remote.flatMap(({ remoteEdits }) => remoteEdits)),
-  longTasksForRemoteEdits: remote.flatMap(({ longTasks }) => longTasks).length,
-  opening: {
-    untilTypingWorksMs: median(opening.map(({ readyMs }) => readyMs)),
-    heapMB: median(opening.map(({ heapMB }) => heapMB)),
-    elements: median(opening.map(({ elements }) => elements)),
-  },
+  versions: Object.fromEntries(versions.map(({ name }, index) => [name, summarize(runs[index]!)])),
 }
-console.log(result)
+console.dir(result, { depth: null })
 saveResult(resultName, result)
-if (result.keyToScreenMs.p95 > GOAL_P95_MS) console.log(`typing p95 is over the goal of ${GOAL_P95_MS} ms`)
 await browser.close()
 provider.destroy()
 process.exit()

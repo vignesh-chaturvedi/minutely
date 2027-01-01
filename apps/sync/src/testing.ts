@@ -1,6 +1,8 @@
 import { once } from 'node:events'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { encodeMessage, type UploadResponse } from '@minutely/protocol'
+import { SyncProvider } from '@minutely/sync-client'
+import { TRANSCRIPT_FIELD } from '@minutely/transcript/document'
 import { WebSocket } from 'ws'
 import * as Y from 'yjs'
 import type { Identity } from './identity.ts'
@@ -106,4 +108,23 @@ export async function createFromRecording(server: string, token: string, audio =
   const { upload, url } = await post<UploadResponse>('/uploads', { contentType: 'audio/wav', bytes: audio.length })
   await fetch(url, { method: 'PUT', body: new Uint8Array(audio) })
   return (await post<{ id: string }>('/recordings', { upload, title: '録音した会議' })).id
+}
+
+/** Adds paragraphs at the end of a transcript on a running server, as another person would. */
+export async function addParagraphs(server: string, token: string, room: string, count: number): Promise<void> {
+  const doc = new Y.Doc()
+  const provider = new SyncProvider({ url: server.replace('http', 'ws'), room, doc, getToken: async () => token })
+  provider.connect()
+  await until('the transcript is there', () => provider.getState().loaded)
+  const paragraphs = Array.from({ length: count }, (_, index) => {
+    const paragraph = new Y.XmlElement<Record<string, string | number>>('segment')
+    paragraph.setAttribute('segmentId', `added${index}`)
+    paragraph.setAttribute('startMs', 60_000 + index * 1_000)
+    paragraph.insert(0, [new Y.XmlText('来週の会議までに資料を準備します。')])
+    return paragraph as Y.XmlElement
+  })
+  doc.getXmlFragment(TRANSCRIPT_FIELD).push(paragraphs)
+  await until('the paragraphs are saved', () => provider.getState().saved)
+  provider.destroy()
+  doc.destroy()
 }
