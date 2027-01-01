@@ -9,7 +9,7 @@ same time, the audio stays in sync with the text, and an AI drafts the summary a
 **Status:** early development. Several people can edit one transcript live, through a sync server written
 for this project. Edits are saved in Firestore, work without a connection, and merge when it returns.
 Typing Japanese is safe while others edit the same paragraph. An uploaded recording becomes a transcript with
-speakers, and every word in it plays the audio. The AI summary comes next.
+speakers, and every word in it plays the audio. Typing stays fast in a 3-hour meeting. The AI summary comes next.
 
 ## Run it
 
@@ -122,6 +122,48 @@ changes neither the page nor the document, so nothing renders and nobody's typin
 A click on a word moves the recording there. A click on the time of a paragraph plays it. A click on a
 speaker's name renames them everywhere, or gives that one paragraph to someone else.
 
+## How typing stays fast
+
+A meeting of 3 hours has 1,369 paragraphs here, with about 68,000 characters. The benchmark opens it in Chromium with
+the processor slowed down 4 times, plays the recording, lets a second person type three paragraphs below, and types
+60 letters. The three versions take turns, for five rounds.
+
+| | Before | Labels without React | Also with separate layout |
+| --- | --- | --- | --- |
+| From a key to the screen, p50 | 46.7 ms | 28.1 ms | 24.1 ms |
+| From a key to the screen, p95 | 66.8 ms | 39.5 ms | 34.7 ms |
+| Work in the page for each key | 73.0 ms | 43.6 ms | 32.8 ms |
+| Someone else's edit to the screen, p95 | 43.0 ms | 20.7 ms | 17.7 ms |
+| From opening the page until typing works | 1,096 ms | 744 ms | 734 ms |
+| Memory of the page | 26.7 MB | 11.5 MB | 11.4 MB |
+| Elements on the page | 11,030 | 8,292 | 8,292 |
+
+1. **Labels without React.** The speaker and time above each paragraph were React components, which is the usual way
+   in TipTap. Every key made React update, and before each update it searches the whole text for the selection. Now
+   [plain code](apps/web/lib/segment-views.ts) draws the labels.
+2. **Separate layout.** `contain: layout style` tells the browser that one paragraph cannot move what is inside
+   another. It no longer prepares all of them again for each key.
+
+`content-visibility: auto` was tried and left out. It saved painting, but made the layout so much slower that nothing
+was gained.
+
+Someone else's edit never blocked the page for more than 50 ms, before or after. A meeting of 6 hours still takes
+69.3 ms at p95, down from 471.5 ms, because ProseMirror and Yjs look at every paragraph for each key.
+
+Times differ between computers, so [the automatic test](e2e/typing.spec.ts) counts function calls instead. Each
+paragraph in the transcript may add at most 45 calls to a key. It is about 34 now, and was about 71 before.
+
+To repeat the comparison, build the old versions next to this one:
+
+```bash
+git worktree add ../minutely-before perf-baseline
+git worktree add ../minutely-labels 278ea1e
+(cd ../minutely-before && pnpm install && pnpm --filter @minutely/web build)
+(cd ../minutely-labels && pnpm install && pnpm --filter @minutely/web build)
+pnpm --filter @minutely/web build
+pnpm with-emulators "node bench/typing.ts 3 typing before=../minutely-before labels=../minutely-labels after=."
+```
+
 ## Who can do what
 
 Everyone has a Firebase account, and starts as an anonymous guest. The owner of a transcript chooses what
@@ -138,6 +180,9 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 - ElevenLabs has been tried only with a short recording of two computer voices, and without the callback.
   AmiVoice has not been tried at all, only with saved answers in the form that its documentation shows.
 - Without a connection the text can be edited, but the recording does not play.
+- The typing times come from one computer. An earlier run there was slower for every version, for an unknown
+  reason, and gave a p95 of 52.4 ms for the current one. Spell checking is not part of the benchmark, because the
+  browser it uses has no spell checker.
 - Someone who loses the right to edit while offline loses the edits that were not saved yet. The page says so.
 
 ## Measured
@@ -148,12 +193,14 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 | Three clients editing at random, with delays, repeated messages and disconnects | 1,000 of 1,000 runs end identical | `pnpm static:unit` |
 | Two browsers typing in one paragraph at once | Same text within 1 second | `pnpm with-emulators "pnpm test:e2e"` |
 | Two browsers offline, 50 edits each in the same paragraph, then reconnecting | 20 of 20 runs end identical, with every edit present | `pnpm with-emulators "pnpm test:e2e"` |
-| Japanese typed while someone else edits the paragraph: 12 situations, 20 runs each | 240 of 240 runs correct. Without the composition gate, 92 of 240 | `pnpm bench:ime` |
-| Time from the end of a conversion until waiting edits show up | p50 38.3 ms, p95 45.1 ms | `pnpm bench:ime` |
+| Japanese typed while someone else edits the paragraph: 12 situations, 20 runs each | 240 of 240 runs correct. Without the composition gate, 88 of 240 | `pnpm bench:ime` |
+| Time from the end of a conversion until waiting edits show up | p50 37.3 ms, p95 42.9 ms | `pnpm bench:ime` |
 | Clicking 200 words that nobody touched, after 500 random edits, in 20 made-up meetings of 10 minutes | 98.45% land within 150 ms of the word, 96.5% in the worst meeting | `pnpm bench:word-times` |
 | The same for meetings of 1 and 3 hours | 100% | `pnpm bench:word-times` |
+| Typing in a 3-hour meeting, with the processor slowed down 4 times: from a key to the screen | p50 24.1 ms, p95 34.7 ms. [Before](#how-typing-stays-fast): 46.7 and 66.8 ms | `pnpm bench:typing` |
+| The same for a meeting of 6 hours | p50 45.3 ms, p95 69.3 ms. Before: 227.6 and 471.5 ms | `bench/typing.ts` with `6` |
 | Playing for 60 seconds, with 164 words marked | 0 editor updates, 0 changes to the text on the page | `pnpm bench:playback` |
-| Time from the start of a word until it is marked | p50 7.8 ms, p95 15.6 ms | `pnpm bench:playback` |
+| Time from the start of a word until it is marked | p50 7.9 ms, p95 16.4 ms | `pnpm bench:playback` |
 | Server killed at a random moment, 100 times | 0 edits lost that were shown as saved | `pnpm with-emulators "pnpm test:emulators"` |
 | Crash before and after each step of writing a snapshot | Document readable every time | `pnpm with-emulators "pnpm test:emulators"` |
 | 100 edits sent by someone who may only view | 0 accepted | `pnpm static:unit` |
