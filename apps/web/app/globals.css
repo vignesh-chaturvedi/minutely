@@ -414,6 +414,9 @@ progress {
   grid-template-columns: var(--label-width) minmax(0, 1fr);
   column-gap: 1rem;
   padding-block: 0.5rem;
+  /* The browser can then skip the other paragraphs when one changes. Not "paint" as well,
+     because that would cut off the names on other people's carets, which stick out at the top. */
+  contain: layout style;
 }
 
 .segment-label {
