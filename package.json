@@ -22,6 +22,7 @@
     "test:e2e": "playwright install chromium && playwright test",
     "bench:load": "pnpm with-emulators \"pnpm --filter @minutely/bench load\"",
     "bench:storage": "pnpm with-emulators \"pnpm --filter @minutely/bench storage\"",
+    "bench:typing": "pnpm --filter @minutely/web build && pnpm with-emulators \"node bench/typing.ts\"",
     "bench:word-times": "node bench/word-times.ts",
     "bench:writes": "pnpm with-emulators \"pnpm --filter @minutely/bench writes\"",
     "bench:accuracy": "node --env-file=.env.local bench/accuracy/run.ts 10 180",

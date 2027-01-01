@@ -71,8 +71,7 @@ export async function createSample(server: string, token: string): Promise<strin
 }
 
 /** A WAV file with a quiet tone. Long enough by default for the recording that the fixture answers with. */
-export function toneRecording(seconds = 63): Buffer {
-  const rate = 8_000
+export function toneRecording(seconds = 63, rate = 8_000): Buffer {
   const samples = Buffer.alloc(rate * seconds)
   for (let index = 0; index < samples.length; index += 1) {
     samples[index] = 128 + Math.round(8 * Math.sin((2 * Math.PI * 440 * index) / rate))

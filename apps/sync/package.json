@@ -6,7 +6,9 @@
   "exports": {
     "./testing": "./src/testing.ts",
     "./storage": "./src/storage/firestore-store.ts",
+    "./storage/files": "./src/storage/files.ts",
     "./storage/store": "./src/storage/store.ts",
+    "./identity": "./src/identity.ts",
     "./server": "./src/server.ts",
     "./transcription/*": "./src/transcription/*.ts"
   },
