@@ -32,6 +32,8 @@ interface Metadata {
 const MODEL = 'scribe_v3'
 /** A signature older than this could be a copy that someone sends again. */
 const MAX_SIGNATURE_AGE_MS = 30 * 60_000
+/** Letters that are this far apart are not one word, whatever they spell. */
+const PAUSE_MS = 1_000
 
 /** ElevenLabs Scribe. */
 export class ElevenLabs implements Transcriber {
@@ -85,11 +87,11 @@ export class ElevenLabs implements Transcriber {
   }
 
   words(result: unknown): SpokenWord[] {
-    const words: SpokenWord[] = []
+    const pieces: SpokenWord[] = []
     for (const { text, start, end, type, speaker_id } of (result as Result).words) {
-      const last = words.at(-1)
+      const last = pieces.at(-1)
       if (type === 'word') {
-        words.push({
+        pieces.push({
           text,
           startMs: Math.round(start * 1000),
           endMs: Math.round(end * 1000),
@@ -99,7 +101,7 @@ export class ElevenLabs implements Transcriber {
         last.text += text
       }
     }
-    return words
+    return joinLetters(pieces)
   }
 
   receive(body: string, signature: string | undefined): Callback | null {
@@ -117,6 +119,48 @@ export class ElevenLabs implements Transcriber {
   get #headers() {
     return { 'xi-api-key': this.#apiKey }
   }
+}
+
+const segmenter = new Intl.Segmenter('ja', { granularity: 'word' })
+
+/**
+ * In Japanese, ElevenLabs reports every letter and every full stop as a word of its own.
+ * This puts them together into real words. Words that were whole already stay as they are.
+ */
+function joinLetters(pieces: readonly SpokenWord[]): SpokenWord[] {
+  const words: SpokenWord[] = []
+  for (const speech of splitAtPauses(pieces)) {
+    const segments = [...segmenter.segment(speech.map(({ text }) => text).join(''))]
+    const boundaries = new Set(segments.map(({ index }) => index))
+    const wordStarts = segments.filter(({ isWordLike }) => isWordLike).map(({ index }) => index)
+    let offset = 0
+    for (const piece of speech) {
+      const end = offset + piece.text.length
+      // Punctuation starts no word, so it goes to the word before.
+      const isNew = boundaries.has(offset) && wordStarts.some((start) => start >= offset && start < end)
+      const last = words.at(-1)
+      if (isNew || offset === 0 || !last) {
+        words.push({ ...piece })
+      } else {
+        last.text += piece.text
+        last.endMs = piece.endMs
+      }
+      offset = end
+    }
+  }
+  return words
+}
+
+/** Divides the pieces wherever the speaker changes or pauses. */
+function splitAtPauses(pieces: readonly SpokenWord[]): SpokenWord[][] {
+  const parts: SpokenWord[][] = []
+  let last: SpokenWord | undefined
+  for (const piece of pieces) {
+    if (last && last.speaker === piece.speaker && piece.startMs - last.endMs < PAUSE_MS) parts.at(-1)!.push(piece)
+    else parts.push([piece])
+    last = piece
+  }
+  return parts
 }
 
 /** Checks a header like "t=1700000000,v0=5f2c...", where v0 signs the time and the body. */

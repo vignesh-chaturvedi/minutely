@@ -42,8 +42,8 @@ export function importRecording(
       word.startMs - last[2] >= PAUSE_MS ||
       paragraph.length >= PARAGRAPH_LIMIT ||
       (paragraph.length >= LONG_PARAGRAPH && SENTENCE_END.test(last[0]))
+    if (word.text.trim() === '') continue
     const text = isNew ? word.text.trimStart() : word.text
-    if (text === '') continue
     const timed: TimedWord = [text, word.startMs, word.endMs]
     if (isNew) paragraphs.push({ speakerId, words: [timed], length: text.length })
     else {
@@ -52,7 +52,10 @@ export function importRecording(
     }
   }
 
-  const segments = paragraphs.map(({ words }, index) => ({ id: `s${index + 1}`, words }))
+  const segments = paragraphs.map(({ words }, index) => {
+    const [text, startMs, endMs] = words.at(-1)!
+    return { id: `s${index + 1}`, words: words.with(-1, [text.trimEnd(), startMs, endMs]) }
+  })
   const blocks = segments.map(
     ({ id, words }, index): SegmentBlock => ({
       type: 'segment',

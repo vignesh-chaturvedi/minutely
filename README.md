@@ -95,7 +95,8 @@ candidate window. The macOS input method in Chrome and Safari is [checked by han
    without the callback, when ElevenLabs answers on an open connection, can a restart or a lost connection
    cost the answer.
 4. The words become paragraphs, which arrive in the document like any other edit. Their times go into a
-   separate file, because they never change and would make every document heavier.
+   separate file, because they never change and would make every document heavier. ElevenLabs times every
+   Japanese letter on its own, so those are first put together into words.
 
 If the service fails for a moment, the server tries again by itself. If it fails for good, the page says why
 and the owner can start it again.
@@ -134,8 +135,8 @@ applies at once to everyone who is connected. Browsers never talk to Firestore: 
 - Japanese input in Safari has no automated test, and the check by hand has not been done yet.
 - Nobody has measured yet how accurate the transcription is. The [comparison](bench/accuracy) is written, but it
   needs a key for each service and the test clips, which everyone has to download themselves.
-- Recordings have not been tried with a real transcription service yet, only with saved answers in the form
-  that their documentation shows.
+- ElevenLabs has been tried only with a short recording of two computer voices, and without the callback.
+  AmiVoice has not been tried at all, only with saved answers in the form that its documentation shows.
 - Without a connection the text can be edited, but the recording does not play.
 - Someone who loses the right to edit while offline loses the edits that were not saved yet. The page says so.
 

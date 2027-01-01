@@ -55,6 +55,9 @@ test('a long speech is divided after a sentence, or at the limit if it has none'
   expect(endless.map((text) => text.length)).toEqual([300, 50])
 })
 
-test('spaces stay between words but not at the start of a paragraph', () => {
-  expect(texts(say(['a', 'Hello '], ['a', 'there. '], ['b', ' Hi']))).toEqual(['Hello there. ', 'Hi'])
+test('spaces stay between words but not around a paragraph', () => {
+  const { transcript, timings } = importRecording('', say(['a', 'Hello '], ['a', 'there. '], ['b', ' Hi '], ['b', ' ']))
+  expect(transcript.blocks).toMatchObject([{ text: 'Hello there.' }, { text: 'Hi' }])
+  // The times have to spell the same text.
+  expect(timings.segments.map(({ words }) => words.map(([text]) => text))).toEqual([['Hello ', 'there.'], ['Hi']])
 })

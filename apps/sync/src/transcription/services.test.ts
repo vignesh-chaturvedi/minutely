@@ -69,6 +69,35 @@ test('ElevenLabs gets the file and answers with the words', async () => {
   ])
 })
 
+test('the single letters that ElevenLabs reports in Japanese become words', () => {
+  const words = (speaker_id: string, letters: [text: string, start: number, end: number][]) =>
+    letters.map(([text, start, end]) => ({ text, start, end, type: text === ' ' ? 'spacing' : 'word', speaker_id }))
+  const read = (...words: object[][]) =>
+    new ElevenLabs({ apiKey: 'key' }).words({ words: words.flat() }).map(({ text, startMs, endMs }) => [text, startMs, endMs])
+
+  // Part of a real answer, for two computer voices.
+  const real = [
+    words('speaker_0', [
+      ['新', 4.18, 4.56], ['し', 4.58, 4.7], ['い', 4.7, 4.82], ['ア', 4.82, 4.96], ['プ', 4.96, 5.08], ['リ', 5.08, 5.28],
+      ['の', 5.28, 5.4], ['公', 5.4, 5.64], ['開', 5.64, 5.88], ['日', 5.88, 6], ['で', 6.08, 6.18], ['す', 6.2, 6.24],
+      ['。', 6.24, 6.24], [' ', 6.24, 6.24],
+    ]),
+    words('speaker_1', [['は', 6.88, 7.02], ['い', 7.04, 7.08], ['。', 7.08, 7.08], ['開', 7.52, 7.72], ['発', 7.76, 7.98]]),
+  ]
+  expect(read(...real)).toEqual([
+    ['新しい', 4180, 4820], ['アプリ', 4820, 5280], ['の', 5280, 5400], ['公開', 5400, 5880], ['日', 5880, 6000],
+    ['です。 ', 6080, 6240], ['はい。', 6880, 7080], ['開発', 7520, 7980],
+  ])
+
+  // A word ends where the speaker stops or changes, even if the letters would go on.
+  expect(read(words('a', [['開', 0, 0.2], ['発', 1.2, 1.4]]))).toHaveLength(2)
+  expect(read(words('a', [['開', 0, 0.2]]), words('b', [['発', 0.2, 0.4]]))).toHaveLength(2)
+
+  // Words that came whole are not taken apart, and not joined either.
+  const english = words('a', [['It', 0, 0.1], [' ', 0.1, 0.1], ["isn't", 0.1, 0.3], [' ', 0.3, 0.3], ['$5.', 0.3, 0.6]])
+  expect(read(english).map(([text]) => text)).toEqual(['It ', "isn't ", '$5.'])
+})
+
 test('with a webhook, ElevenLabs fetches the audio itself', async () => {
   const { baseUrl, received } = await fakeService(200, { message: 'ok', request_id: 'r', transcription_id: 'job-1' })
   const service = new ElevenLabs({ apiKey: 'key', webhookSecret: 'secret', baseUrl })
