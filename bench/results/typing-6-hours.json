@@ -1,0 +1,96 @@
+{
+  "measuredOn": "2027-01-01",
+  "machine": {
+    "cpu": "Apple M2",
+    "platform": "darwin",
+    "node": "v26.12.1"
+  },
+  "hours": 6,
+  "paragraphs": 2746,
+  "characters": 134554,
+  "processorSlowdown": 4,
+  "versions": {
+    "before": {
+      "keys": 300,
+      "keyToScreenMs": {
+        "p50": 227.6,
+        "p95": 471.5,
+        "p95OfEachRound": [
+          8069,
+          649.4,
+          434,
+          471.5,
+          470.5
+        ]
+      },
+      "workPerKeyMs": {
+        "script": 24.59,
+        "layout": 6.28,
+        "everything": 121.93
+      },
+      "remoteEdits": 125,
+      "remoteEditToScreenMs": {
+        "p50": 76.3,
+        "p95": 90.1,
+        "p95OfEachRound": [
+          104.4,
+          96.1,
+          80.2,
+          90.1,
+          86.2
+        ]
+      },
+      "longTasksForRemoteEdits": 12,
+      "opening": {
+        "untilTypingWorksMs": 1911.1,
+        "heapMB": 46.92,
+        "elements": 22046
+      }
+    },
+    "after": {
+      "keys": 300,
+      "keyToScreenMs": {
+        "p50": 45.3,
+        "p95": 69.3,
+        "p95OfEachRound": [
+          69.3,
+          66.4,
+          67.7,
+          70,
+          83.2
+        ]
+      },
+      "workPerKeyMs": {
+        "script": 26.56,
+        "layout": 8.57,
+        "everything": 74.71
+      },
+      "remoteEdits": 125,
+      "remoteEditToScreenMs": {
+        "p50": 31.7,
+        "p95": 36.6,
+        "p95OfEachRound": [
+          34.7,
+          41.4,
+          36.6,
+          35.1,
+          40.9
+        ]
+      },
+      "longTasksForRemoteEdits": 0,
+      "opening": {
+        "untilTypingWorksMs": 1098.9,
+        "heapMB": 16.52,
+        "elements": 16554
+      }
+    }
+  },
+  "slowestSpeedCheckMs": [
+    26.4,
+    24.6,
+    22.9,
+    23,
+    22.7
+  ],
+  "roundsLeftOut": []
+}

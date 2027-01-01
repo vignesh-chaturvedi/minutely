@@ -11,6 +11,9 @@
  *
  * A key counts as done when the browser has drawn the frame that shows it. At 60 frames a second
  * that takes up to 17 ms even if there is nothing to do.
+ *
+ * The page also times a fixed calculation around each part. A round in which that was slow says more
+ * about the computer than about the app, so it is saved separately and another round takes its place.
  */
 import { spawn } from 'node:child_process'
 import { resolve } from 'node:path'
@@ -39,6 +42,9 @@ const versions = (folders.length > 0 ? folders : ['now=.']).map((argument, index
 })
 const SLOWDOWN = 4
 const ROUNDS = 5
+const MAX_ROUNDS = 12
+/** A round is steady if the fixed calculation never took longer than this, compared with its best time. */
+const STEADY = 1.3
 const KEYS = 60
 const KEY_INTERVAL_MS = 120
 const REMOTE_EDITS = 25
@@ -158,7 +164,24 @@ async function repeat(times: number, intervalMs: number, action: (index: number)
   }
 }
 
+/**
+ * How long a fixed calculation takes in the page, which depends only on the computer. It is a function of
+ * the browser, because a loop written here would run several times faster once the browser has optimised it.
+ */
+const checkSpeed = (page: Page) =>
+  page.evaluate(() => {
+    const text = 'a'.repeat(200_000)
+    const times = Array.from({ length: 5 }, () => {
+      const start = performance.now()
+      for (let call = 0; call < 12; call += 1) encodeURIComponent(text + call)
+      return performance.now() - start
+    })
+    return times.toSorted((a, b) => a - b)[2]!
+  })
+
 interface Run {
+  /** Before typing, after it, and after the other person's edits. */
+  speedChecksMs: number[]
   readyMs: number
   heapMB: number
   elements: number
@@ -195,6 +218,7 @@ async function measure(address: string, paragraph: number): Promise<Run> {
   await page.waitForFunction(() => document.querySelector('audio')!.currentTime > 0 && !document.querySelector('audio')!.paused)
   await sleep(1_000)
 
+  const speedChecksMs = [await checkSpeed(page)]
   await takeSamples(page)
   const before = await metrics(devtools)
   await Promise.all([
@@ -208,13 +232,15 @@ async function measure(address: string, paragraph: number): Promise<Run> {
 
   await page.getByRole('button', { name: '一時停止' }).click()
   await sleep(500)
+  speedChecksMs.push(await checkSpeed(page))
   await takeSamples(page)
   await repeat(REMOTE_EDITS, REMOTE_INTERVAL_MS, () => typeElsewhere(paragraph + 3))
   await sleep(300)
   const remote = await takeSamples(page)
+  speedChecksMs.push(await checkSpeed(page))
   await context.close()
   const work = Object.fromEntries(Object.keys(after).map((name) => [name, after[name]! - before[name]!]))
-  return { readyMs: readyMs[0]!, heapMB, elements, typing, remote, work }
+  return { speedChecksMs, readyMs: readyMs[0]!, heapMB, elements, typing, remote, work }
 }
 
 const share = (samples: number[], part: number) => percentile(samples.toSorted((a, b) => a - b), part)
@@ -253,22 +279,40 @@ function summarize(runs: Run[]) {
 for (const { address } of versions) {
   while (!(await fetch(address).then(({ ok }) => ok, () => false))) await sleep(50)
 }
-const runs = versions.map((): Run[] => [])
-for (let round = 0; round < ROUNDS; round += 1) {
-  // Every version goes first once, and types in the middle of the meeting where nobody has typed yet.
+/** Measures every version once. Each goes first in turn, and types where nobody has typed yet. */
+async function measureRound(index: number): Promise<Run[]> {
+  const runs: Run[] = []
   for (let turn = 0; turn < versions.length; turn += 1) {
-    const index = (round + turn) % versions.length
-    const paragraph = Math.floor(blocks.length / 2) + (round * versions.length + turn) * 10
-    runs[index]!.push(await measure(versions[index]!.address, paragraph))
+    const version = (index + turn) % versions.length
+    const paragraph = Math.floor(blocks.length / 2) + (index * versions.length + turn) * 10
+    runs[version] = await measure(versions[version]!.address, paragraph)
   }
+  return runs
 }
+
+const slowestCheck = (runs: Run[]) => Math.max(...runs.flatMap(({ speedChecksMs }) => speedChecksMs))
+const rounds: Run[][] = []
+let steady: Run[][] = []
+while (steady.length < ROUNDS) {
+  if (rounds.length === MAX_ROUNDS) throw new Error('the computer is too busy to measure anything')
+  rounds.push(await measureRound(rounds.length))
+  const best = Math.min(...rounds.flat().flatMap(({ speedChecksMs }) => speedChecksMs))
+  steady = rounds.filter((runs) => slowestCheck(runs) <= best * STEADY)
+  console.log(`round ${rounds.length}: slowest check ${round(slowestCheck(rounds.at(-1)!))} ms, best ${round(best)} ms`)
+}
+const disturbed = rounds.filter((runs) => !steady.includes(runs))
 
 const result = {
   hours: Number(hours),
   paragraphs: blocks.length,
   characters: blocks.toArray().reduce((sum, block) => sum + ((block as Y.XmlElement).get(0) as Y.XmlText).length, 0),
   processorSlowdown: SLOWDOWN,
-  versions: Object.fromEntries(versions.map(({ name }, index) => [name, summarize(runs[index]!)])),
+  versions: Object.fromEntries(versions.map(({ name }, index) => [name, summarize(steady.map((runs) => runs[index]!))])),
+  slowestSpeedCheckMs: steady.map((runs) => round(slowestCheck(runs))),
+  roundsLeftOut: disturbed.map((runs) => ({
+    slowestSpeedCheckMs: round(slowestCheck(runs)),
+    keyToScreenP95Ms: Object.fromEntries(versions.map(({ name }, index) => [name, round(share(runs[index]!.typing.keys, 0.95))])),
+  })),
 }
 console.dir(result, { depth: null })
 saveResult(resultName, result)

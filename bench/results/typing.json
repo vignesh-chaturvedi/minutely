@@ -7,32 +7,127 @@
   },
   "hours": 3,
   "paragraphs": 1369,
-  "characters": 67146,
+  "characters": 68241,
   "processorSlowdown": 4,
-  "runs": 3,
-  "keys": 300,
-  "keyToScreenMs": {
-    "p50": 36.3,
-    "p95": 51.8,
-    "max": 160.8
+  "versions": {
+    "before": {
+      "keys": 300,
+      "keyToScreenMs": {
+        "p50": 46.7,
+        "p95": 66.8,
+        "p95OfEachRound": [
+          59.9,
+          60.2,
+          71.3,
+          66.8,
+          241.5
+        ]
+      },
+      "workPerKeyMs": {
+        "script": 16.33,
+        "layout": 2.82,
+        "everything": 72.95
+      },
+      "remoteEdits": 125,
+      "remoteEditToScreenMs": {
+        "p50": 32.9,
+        "p95": 43,
+        "p95OfEachRound": [
+          37.2,
+          35.6,
+          43.5,
+          43,
+          57.3
+        ]
+      },
+      "longTasksForRemoteEdits": 0,
+      "opening": {
+        "untilTypingWorksMs": 1095.6,
+        "heapMB": 26.66,
+        "elements": 11030
+      }
+    },
+    "labels": {
+      "keys": 300,
+      "keyToScreenMs": {
+        "p50": 28.1,
+        "p95": 39.5,
+        "p95OfEachRound": [
+          37.4,
+          37.4,
+          39.5,
+          39.8,
+          40
+        ]
+      },
+      "workPerKeyMs": {
+        "script": 14.04,
+        "layout": 3.23,
+        "everything": 43.56
+      },
+      "remoteEdits": 125,
+      "remoteEditToScreenMs": {
+        "p50": 17.1,
+        "p95": 20.7,
+        "p95OfEachRound": [
+          19.9,
+          23.8,
+          19.5,
+          20.7,
+          27
+        ]
+      },
+      "longTasksForRemoteEdits": 0,
+      "opening": {
+        "untilTypingWorksMs": 744.3,
+        "heapMB": 11.45,
+        "elements": 8292
+      }
+    },
+    "after": {
+      "keys": 300,
+      "keyToScreenMs": {
+        "p50": 24.1,
+        "p95": 34.7,
+        "p95OfEachRound": [
+          32,
+          33.9,
+          34.7,
+          35.5,
+          35.9
+        ]
+      },
+      "workPerKeyMs": {
+        "script": 13.37,
+        "layout": 3.1,
+        "everything": 32.79
+      },
+      "remoteEdits": 125,
+      "remoteEditToScreenMs": {
+        "p50": 12.6,
+        "p95": 17.7,
+        "p95OfEachRound": [
+          14.6,
+          17.7,
+          17.2,
+          19.7,
+          43.9
+        ]
+      },
+      "longTasksForRemoteEdits": 0,
+      "opening": {
+        "untilTypingWorksMs": 734.2,
+        "heapMB": 11.44,
+        "elements": 8292
+      }
+    }
   },
-  "workPerKeyMs": {
-    "script": 16.73,
-    "style": 0.06,
-    "layout": 5.09,
-    "everything": 56.64
-  },
-  "longTasksWhileTyping": 2,
-  "remoteEdits": 120,
-  "remoteEditToScreenMs": {
-    "p50": 26.1,
-    "p95": 38.8,
-    "max": 67.9
-  },
-  "longTasksForRemoteEdits": 0,
-  "opening": {
-    "untilTypingWorksMs": 1240.9,
-    "heapMB": 11.42,
-    "elements": 8292
-  }
+  "slowestSpeedCheckMs": [
+    21.7,
+    22,
+    21.8,
+    22.3,
+    24.9
+  ],
+  "roundsLeftOut": []
 }
