@@ -3,14 +3,8 @@
 import { addSpeaker, MAX_SPEAKER_NAME_LENGTH, renameSpeaker, type Speaker } from '@minutely/transcript/document'
 import { useEffect, useRef } from 'react'
 import type * as Y from 'yjs'
+import type { SpeakerTarget } from '../lib/segment-views'
 import { useMessages } from './LocaleContext'
-
-/** A paragraph whose speaker label was clicked. */
-export interface SpeakerTarget {
-  button: HTMLElement
-  speakerId: string | null
-  assign(speakerId: string): void
-}
 
 interface SpeakerMenuProps {
   doc: Y.Doc

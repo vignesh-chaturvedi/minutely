@@ -4,22 +4,18 @@ import { TRANSCRIPT_FIELD } from '@minutely/transcript/document'
 import { Segment, transcriptExtensions } from '@minutely/transcript/schema'
 import { Collaboration } from '@tiptap/extension-collaboration'
 import { CollaborationCaret } from '@tiptap/extension-collaboration-caret'
-import { EditorContent, ReactNodeViewRenderer, useEditor } from '@tiptap/react'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { EditorContent, useEditor } from '@tiptap/react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { CompositionGate } from '../lib/composition-gate'
 import { KeepPlace } from '../lib/keep-place'
 import type { RecordingState } from '../lib/recording'
+import { SegmentViews, type SpeakerTarget } from '../lib/segment-views'
 import { useSharedSpeakers, type Session } from '../lib/session'
 import { loadUser } from '../lib/user'
 import { useAccount } from './AccountContext'
 import { useMessages } from './LocaleContext'
 import { Player, type PlayerHandle } from './Player'
-import { SegmentContext, SegmentView } from './SegmentView'
-import { SpeakerMenu, type SpeakerTarget } from './SpeakerMenu'
-
-const SegmentWithLabel = Segment.extend({
-  addNodeView: () => ReactNodeViewRenderer(SegmentView),
-})
+import { SpeakerMenu } from './SpeakerMenu'
 
 interface TranscriptEditorProps {
   session: Session
@@ -34,18 +30,21 @@ export function TranscriptEditor({ session, editable, recording: { playback, ren
   const player = useRef<PlayerHandle>(null)
   const playFrom = useCallback((ms: number) => player.current?.playFrom(ms), [])
   const hasRecording = playback !== null
-  const segments = useMemo(
+  const labels = useMemo(
     () => ({
+      messages: t,
       speakers,
       openSpeakerMenu: editable ? setSpeakerTarget : null,
       playFrom: hasRecording ? playFrom : null,
     }),
-    [speakers, editable, hasRecording, playFrom],
+    [t, speakers, editable, hasRecording, playFrom],
   )
+  const [segments] = useState(() => new SegmentViews())
+  useLayoutEffect(() => segments.update(labels), [segments, labels])
   const { config } = useAccount()
   const [extensions] = useState(() => [
     ...transcriptExtensions,
-    SegmentWithLabel,
+    Segment.extend({ addNodeView: () => segments.create }),
     Collaboration.configure({ document: session.doc, field: TRANSCRIPT_FIELD }),
     CollaborationCaret.configure({ provider: session.provider, user: loadUser() }),
     KeepPlace,
@@ -64,7 +63,7 @@ export function TranscriptEditor({ session, editable, recording: { playback, ren
   }, [editor, editable])
 
   return (
-    <SegmentContext value={segments}>
+    <>
       <EditorContent editor={editor} />
       {speakerTarget && (
         <SpeakerMenu
@@ -75,6 +74,6 @@ export function TranscriptEditor({ session, editable, recording: { playback, ren
         />
       )}
       {playback && <Player ref={player} editor={editor} playback={playback} renew={renew} />}
-    </SegmentContext>
+    </>
   )
 }
